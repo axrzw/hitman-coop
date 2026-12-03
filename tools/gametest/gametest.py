@@ -311,7 +311,7 @@ class Partner:
         tag = "bot" if number == 1 else f"bot{number}"
         self.cmd = os.path.join(results, f"{tag}-cmd.txt")
         self.out_path = os.path.join(results, f"{tag}.log")
-        self.name = name
+        self.name = name or "Test bot"  # the bot's own default
         self.relay = None
         self.bot = None
 
@@ -326,7 +326,7 @@ class Partner:
 
     def join(self, code, relay):
         self.bot_out = open(self.out_path, "w")
-        args = [self.nettest, "bot", code, self.cmd, "--relay", relay] + (["--name", self.name] if self.name else [])
+        args = [self.nettest, "bot", code, self.cmd, "--relay", relay] + (["--name", self.name] if self.name != "Test bot" else [])
         self.bot = subprocess.Popen(args, stdout=self.bot_out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
     def wait_output(self, pattern, timeout, since=0):
@@ -1138,21 +1138,28 @@ def scenario_multi(g, r, ctx):
         g.launch()
         to_title(g, r)
     first = ctx["partner"]
-    bots = [first]
-    if g.status() and g.status().get("synced"):
+    if g.status() and g.status().get("synced") and first.bot and first.bot.poll() is None:
         relay = ctx["relay"]
         code = g.status().get("relay", {}).get("code")
     else:
+        # On its own, or after a scenario that ended the game: host again, with a first bot of its own.
         to_freeform(g, r)
-        relay = first.start_relay()
-        ctx["relay"] = relay
+        if first.bot and first.bot.poll() is None:
+            first.bot.terminate()
+        if first.relay and first.relay.poll() is None:
+            relay = ctx["relay"]
+        else:
+            relay = first.start_relay()
+            ctx["relay"] = relay
+        first = Partner(ctx["results"], ctx["nettest"], 5, "Bot one")
+        ctx.setdefault("extra_bots", []).append(first)
         g.command(f"relay {relay}")
         g.command("host")
         s = g.wait("a join code", lambda s: s.get("relay", {}).get("code"), 30)
         code = s["relay"]["code"]
-        first.name = first.name or "Bot one"
         first.join(code, relay)
         g.wait("the first bot in sync", lambda s: s.get("synced"), 60)
+    bots = [first]
     r.check("multi: hosting for up to 4 players (3 guests)", g.status().get("maxGuests") == 3, g.status().get("maxGuests"))
 
     for number, name in ((2, "Bot two"), (3, "Bot three")):
@@ -1181,7 +1188,7 @@ def scenario_multi(g, r, ctx):
         since = len(bot.output())
         bot.send("others")
         line = bot.wait_output(r"Others: \d+ shown", 8, since)
-        r.check(f"multi: {bot.name or 'bot'} sees the two other guests", line is not None and "Others: 2 shown" in line, line)
+        r.check(f"multi: {bot.name} sees the two other guests", line is not None and "Others: 2 shown" in line, line)
     g.shot("multi-four")
     g.command("openwindow on")
     time.sleep(1.5)

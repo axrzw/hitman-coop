@@ -73,3 +73,57 @@ jobs:
                         _dist/*.exe
                         _dist/*.tar.gz
                         _dist/*.sha256
+
+            -   name: gametest netsim (bot + relay, 60 ms, jitter, 3% loss; no game)
+                run: python -I tools/gametest/gametest.py --version 0.15.0 netsim
+
+            -   name: A game of four over the relay (nettest host + three bots)
+                shell: pwsh
+                run: |
+                    $exe = (Get-ChildItem -Recurse _build -Filter HitmanCoop-NetTest.exe | Select-Object -First 1).FullName
+                    $relay = Start-Process python -ArgumentList "-I server/relay.py --bind 127.0.0.1 --port 47240" -PassThru -NoNewWindow -RedirectStandardOutput relay4.log
+                    Start-Sleep 2
+                    $h = Start-Process $exe -ArgumentList "host 47241 --relay 127.0.0.1:47240 --players 4 --seconds 40" -PassThru -NoNewWindow -RedirectStandardOutput host4.log
+                    Start-Sleep 4
+                    $code = [regex]::Match((Get-Content host4.log -Raw), 'JOIN CODE:\s+([A-Z0-9]{6})').Groups[1].Value
+                    $bots = foreach ($n in "one", "two", "three") {
+                        Start-Process $exe -ArgumentList "bot $code b$n-cmd.txt --relay 127.0.0.1:47240 --name Bot-$n" -PassThru -NoNewWindow -RedirectStandardOutput "bot-$n.log"
+                        Start-Sleep 2
+                    }
+                    Start-Sleep 10
+                    foreach ($n in "one", "two", "three") { Set-Content "b$n-cmd.txt" "others" }
+                    Start-Sleep 4
+                    foreach ($n in "one", "two", "three") { Set-Content "b$n-cmd.txt" "quit" }
+                    Start-Sleep 3
+                    $h, $relay | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_.Id } }
+                    Get-Content host4.log | Select-String "Players:"
+                    $seen = (Get-Content bot-one.log, bot-two.log, bot-three.log | Select-String "Others: 2 shown").Count
+                    Write-Host "bots seeing the two others: $seen"
+                    if (-not (Select-String -Quiet "Players: 3 of 3" host4.log) -or $seen -ne 3) { Get-Content bot-one.log -Tail 20; throw "a game of four failed" }
+
+            -   name: Assemble the one-PC test kit
+                shell: pwsh
+                run: |
+                    $kit = "_kit/HitmanCoop-TestKit"
+                    New-Item -ItemType Directory -Force "$kit/tools/gametest", "$kit/server", "$kit/_dist" | Out-Null
+                    Copy-Item tools/gametest/*.py, tools/gametest/*.ps1 "$kit/tools/gametest/"
+                    Copy-Item tools/*.py "$kit/tools/" -ErrorAction SilentlyContinue
+                    Copy-Item server/relay.py "$kit/server/"
+                    Copy-Item -Recurse "_dist/HitmanCoop-0.15.0" "$kit/_dist/"
+                    Copy-Item LICENSE "$kit/LICENSE-hitman-coop.txt"
+                    Copy-Item testkit/find_game.py, testkit/README-ar.txt, testkit/check-sdk.bat "$kit/"
+                    (Get-Content testkit/run-test.bat -Raw).Replace('%KIT_VERSION%', '0.15.0') | Set-Content -NoNewline "$kit/run-test.bat"
+                    Get-ChildItem -Recurse $kit | Measure-Object -Property Length -Sum | ForEach-Object { "kit: $($_.Count) files, $([math]::Round($_.Sum/1MB,1)) MB" }
+
+            -   uses: actions/upload-artifact@v4
+                with:
+                    name: HitmanCoop-TestKit
+                    path: _kit
+                    retention-days: 30
+
+            -   uses: actions/upload-artifact@v4
+                if: always()
+                with:
+                    name: gametest-results
+                    path: tools/gametest/results
+                    if-no-files-found: ignore
