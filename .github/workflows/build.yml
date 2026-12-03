@@ -77,65 +77,12 @@ jobs:
             -   name: gametest netsim (bot + relay, 60 ms, jitter, 3% loss; no game)
                 run: python -I tools/gametest/gametest.py --version 0.15.0 netsim
 
-            # The same game of four twice: straight over UDP, then through a local relay (as the one-PC
-            # in-game test does). Each must have all three bots in sync and each seeing the other two.
+            # A game of four twice: straight over UDP, then through a local relay (as the one-PC in-game test).
             -   name: A game of four (nettest host + three bots), direct and through the relay
                 shell: pwsh
                 run: |
                     $exe = (Get-ChildItem -Recurse _build -Filter HitmanCoop-NetTest.exe | Select-Object -First 1).FullName
-                    $dir = (Get-Location).Path
-                    New-Item -ItemType Directory -Force "$dir/four" | Out-Null
-                    function Wait-For($files, $pattern, $count, $seconds) {
-                        $end = (Get-Date).AddSeconds($seconds)
-                        while ((Get-Date) -lt $end) {
-                            $n = @($files | Where-Object { (Test-Path $_) -and (Select-String -Quiet -Pattern $pattern -Path $_) }).Count
-                            if ($n -ge $count) { return $true }
-                            Start-Sleep 1
-                        }
-                        return $false
-                    }
-                    function Test-Four($name, $useRelay) {
-                        $d = "$dir/four/$name"
-                        New-Item -ItemType Directory -Force $d | Out-Null
-                        $procs = @()
-                        if ($useRelay) {
-                            $procs += Start-Process python -ArgumentList "-I server/relay.py --bind 127.0.0.1 --port 47240" -PassThru -NoNewWindow -RedirectStandardOutput "$d/relay.log" -RedirectStandardError "$d/relay-err.log"
-                            Start-Sleep 2
-                            $procs += Start-Process $exe -ArgumentList "host 47241 --relay 127.0.0.1:47240 --players 4 --seconds 120" -PassThru -NoNewWindow -RedirectStandardOutput "$d/host.log"
-                            if (-not (Wait-For @("$d/host.log") 'JOIN CODE:' 1 30)) { return $false }
-                            $target = [regex]::Match((Get-Content "$d/host.log" -Raw), 'JOIN CODE:\s+([A-Z0-9]{6})').Groups[1].Value
-                            $relayArgs = "--relay 127.0.0.1:47240"
-                        } else {
-                            $procs += Start-Process $exe -ArgumentList "host 47242 --relay none --players 4 --seconds 120" -PassThru -NoNewWindow -RedirectStandardOutput "$d/host.log"
-                            Start-Sleep 2
-                            $target = "127.0.0.1:47242"
-                            $relayArgs = "--relay none"
-                        }
-                        $logs = @()
-                        foreach ($n in "one", "two", "three") {
-                            $procs += Start-Process $exe -ArgumentList "bot $target `"$d/b$n-cmd.txt`" $relayArgs --name Bot-$n" -PassThru -NoNewWindow -RedirectStandardOutput "$d/bot-$n.log"
-                            $logs += "$d/bot-$n.log"
-                            Start-Sleep 2
-                        }
-                        $together = Wait-For @("$d/host.log") 'Players: 3 of 3: Bot-one, Bot-two, Bot-three$' 1 60
-                        Start-Sleep 12
-                        $seen = $false
-                        for ($i = 0; $i -lt 4 -and -not $seen; $i++) {
-                            foreach ($n in "one", "two", "three") { Set-Content "$d/b$n-cmd.txt" "others" }
-                            $seen = Wait-For $logs 'Others: 2 shown' 3 8
-                        }
-                        foreach ($n in "one", "two", "three") { Set-Content "$d/b$n-cmd.txt" "quit" }
-                        Start-Sleep 3
-                        $procs | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_.Id -ErrorAction SilentlyContinue } }
-                        Write-Host "== $name"
-                        Get-Content "$d/host.log" | Select-String "Players:|slow loop" | Select-Object -First 30 | Out-Host
-                        Get-Content $logs | Select-String "Others:|stats: together" | Out-Host
-                        Write-Host "$name - all three in sync: $together, each sees the other two: $seen"
-                        return ($together -and $seen)
-                    }
-                    $direct = Test-Four "direct" $false
-                    $relayed = Test-Four "relay" $true
-                    if (-not $direct -or -not $relayed) { throw "a game of four failed (direct: $direct, relay: $relayed)" }
+                    python -I tools/gametest/fourplayers.py $exe four
 
             -   uses: actions/upload-artifact@v4
                 if: always()
