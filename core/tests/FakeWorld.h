@@ -186,7 +186,13 @@ public:
     // Games of three or four: the other players' stand-ins.
     void ShowOtherAvatar(int p_Player, const coop::Transform& p_Xf) override { others[p_Player] = p_Xf; }
     void HideOtherAvatar(int p_Player) override { others.erase(p_Player); }
+    void SetOtherOutfit(int p_Player, const coop::OutfitDesc& p_Outfit) override { otherOutfits[p_Player] = p_Outfit; }
+    void SetOtherSkeleton(int p_Player, const std::vector<int16_t>& p_Parents) override { otherSkeletons[p_Player] = p_Parents; }
+    void ShowOtherPose(int p_Player, const coop::Pose&) override { ++otherPoses[p_Player]; }
     std::map<int, coop::Transform> others;
+    std::map<int, coop::OutfitDesc> otherOutfits;
+    std::map<int, std::vector<int16_t>> otherSkeletons;
+    std::map<int, int> otherPoses;
 
     // Test helpers.
     void LoadScene(const coop::SceneDesc& p_Scene, int p_NpcCount, float p_PhaseOffset) {

@@ -39,6 +39,9 @@ const char* MsgTypeName(MsgType p_Type) {
         case MsgType::NpcClaim: return "NpcClaim";
         case MsgType::Pose: return "Pose";
         case MsgType::VictimPose: return "VictimPose";
+        case MsgType::OtherAvatar: return "OtherAvatar";
+        case MsgType::OtherPose: return "OtherPose";
+        case MsgType::OtherInfo: return "OtherInfo";
         default: return "Unknown";
     }
 }
@@ -485,6 +488,47 @@ bool MsgPose::Read(ByteReader& r) {
         s_Rot = UnpackQuat(s_Packed);
     }
 
+    return true;
+}
+
+void MsgOtherAvatar::Write(ByteWriter& w) const {
+    w.U32(epoch);
+    w.U8(player);
+    w.U32(timeMs);
+    WriteTransform(w, xf);
+}
+
+bool MsgOtherAvatar::Read(ByteReader& r) {
+    return r.U32(epoch) && r.U8(player) && r.U32(timeMs) && ReadTransform(r, xf);
+}
+
+void MsgOtherPose::Write(ByteWriter& w) const {
+    w.U8(player);
+    body.Write(w);
+}
+
+bool MsgOtherPose::Read(ByteReader& r) {
+    return r.U8(player) && body.Read(r);
+}
+
+void MsgOtherInfo::Write(ByteWriter& w) const {
+    w.U8(player);
+    w.U8(present);
+    w.Str(name);
+    w.Str(outfitRepository);
+    w.I32(outfitCharset);
+    w.I32(outfitVariation);
+    MsgSkeleton { skeleton }.Write(w);
+}
+
+bool MsgOtherInfo::Read(ByteReader& r) {
+    MsgSkeleton s_Skeleton;
+
+    if (!r.U8(player) || !r.U8(present) || !r.Str(name, 64) || !r.Str(outfitRepository, 64) || !r.I32(outfitCharset) ||
+        !r.I32(outfitVariation) || !s_Skeleton.Read(r))
+        return false;
+
+    skeleton = std::move(s_Skeleton.parents);
     return true;
 }
 

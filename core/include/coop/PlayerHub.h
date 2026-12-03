@@ -71,6 +71,7 @@ private:
     std::string NameOf(int p_Slot) const;
     void ApplyAlertUnion();
     void ApplyPauseUnion();
+    void RelayOthers(double p_Now);
 
     IGameWorld& m_World;
     SessionConfig m_Config;

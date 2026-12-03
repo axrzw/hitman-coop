@@ -33,10 +33,15 @@ struct Group {
         hub.Host(net->Open(c_PhHostEp));
     }
 
-    Session& AddGuest(const char* p_Name) {
+    Session& AddGuest(const char* p_Name, const char* p_ModVersion = nullptr) {
         const int s_Index = static_cast<int>(guests.size());
         worlds.push_back(std::make_unique<FakeWorld>(p_Name));
-        guests.push_back(std::make_unique<Session>(*worlds.back(), Named(p_Name)));
+        SessionConfig s_Config = Named(p_Name);
+
+        if (p_ModVersion)
+            s_Config.modVersion = p_ModVersion;
+
+        guests.push_back(std::make_unique<Session>(*worlds.back(), s_Config));
         guests.back()->Join(net->Open(PhGuestEp(s_Index)), c_PhHostEp, t);
         return *guests.back();
     }
@@ -94,6 +99,10 @@ struct Group {
     double dt = 1.0 / 60.0;
     std::function<void(double)> onStep;
 };
+
+bool HasNoteContaining(const FakeWorld& w, const std::string& p_Text) {
+    return std::any_of(w.notes.begin(), w.notes.end(), [&](const std::string& n) { return n.find(p_Text) != std::string::npos; });
+}
 
 float Dist(const Vec3& a, const Vec3& b) {
     return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
@@ -461,4 +470,178 @@ TEST(Session_StalledGuestFindsItWasDropped) {
     CHECK_MSG(s_Guest.Status().lostConnection, "guest: %s, %s", SessionStateName(s_Guest.Status().state), s_Guest.Status().message.c_str());
     CHECK(!s_Guest.Synced());
     CHECK(s_Host.Status().state == SessionState::Listening);
+}
+
+namespace {
+
+struct ThreeUp {
+    explicit ThreeUp(uint32_t p_Seed, const char* p_OldModFor = nullptr) : g(p_Seed, 3) {
+        g.HostLoads(10);
+        g.hostWorld.player.pos = { 0.f, 0.f, 0.f };
+
+        // p_OldModFor is on the upstream mod (0.15.0): no games of three or four.
+        for (const char* n : { "A", "B", "C" })
+            g.AddGuest(n, p_OldModFor && std::string(n) == p_OldModFor ? "0.15.0" : nullptr);
+
+        const std::vector<int16_t> s_Skeleton { -1, 0, 1, 2 };
+        Pose s_Pose;
+        s_Pose.rotations.resize(4);
+
+        for (size_t i = 0; i < 3; ++i) {
+            g.worlds[i]->outfit = { "guest-outfit-" + std::to_string(i), static_cast<int32_t>(i), 0 };
+            g.worlds[i]->skeleton = s_Skeleton;
+            g.worlds[i]->pose = s_Pose;
+            g.worlds[i]->player.pos = { 10.f * static_cast<float>(i + 1), 0.f, 5.f };
+        }
+
+        g.Step(1.0);
+
+        for (size_t i = 0; i < 3; ++i)
+            g.GuestLoads(i, 10);
+
+        g.Step(3.0);
+    }
+
+    Group g;
+};
+
+} // namespace
+
+TEST(PlayerHub_GuestsSeeEachOther) {
+    ThreeUp u(51);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    for (size_t i = 0; i < 3; ++i) {
+        const FakeWorld& w = *g.worlds[i];
+        CHECK_MSG(w.others.size() == 2, "guest %zu sees %zu others", i, w.others.size());
+        CHECK(g.guests[i]->OtherPlayers().size() == 2);
+        CHECK(w.otherOutfits.size() == 2);
+        CHECK(w.otherSkeletons.size() == 2);
+        CHECK(!w.otherPoses.empty());
+
+        // Each other guest stands where they are.
+        for (size_t j = 0; j < 3; ++j) {
+            if (j == i)
+                continue;
+
+            const Vec3 s_Real = g.worlds[j]->player.pos;
+            const bool s_Found = std::any_of(w.others.begin(), w.others.end(), [&](const auto& e) { return Dist(e.second.pos, s_Real) < 0.05f; });
+            CHECK_MSG(s_Found, "guest %zu doesn't see guest %zu where it stands", i, j);
+
+            const std::string s_Outfit = "guest-outfit-" + std::to_string(j);
+            CHECK(std::any_of(w.otherOutfits.begin(), w.otherOutfits.end(), [&](const auto& e) { return e.second.repositoryId == s_Outfit; }));
+        }
+    }
+
+    CHECK(HasNoteContaining(*g.worlds[0], "B is in the game too"));
+}
+
+TEST(PlayerHub_AWalkingGuestIsSeenALittleLater) {
+    ThreeUp u(52);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    // A walks at 3 m/s (a brisk walk; 47 runs at about 5): how far behind does B see A?
+    std::vector<std::pair<double, Vec3>> s_Path;
+    double s_WorstLag = 0.0, s_SumLag = 0.0;
+    int s_Samples = 0;
+    float s_WorstGap = 0.f;
+    g.onStep = [&](double t) {
+        g.worlds[0]->player.pos = { 10.f + static_cast<float>(std::fmod(t, 40.0)) * 3.f, 0.f, 5.f };
+        s_Path.push_back({ t, g.worlds[0]->player.pos });
+    };
+    g.Step(30.0);
+
+    // (A short walk back to the start every 40 s is left out by sampling 6-29 s.)
+    const FakeWorld& b = *g.worlds[1];
+    REQUIRE(!b.others.empty());
+    g.onStep = [&](double t) {
+        g.worlds[0]->player.pos = { 10.f + static_cast<float>(std::fmod(t, 40.0)) * 3.f, 0.f, 5.f };
+        s_Path.push_back({ t, g.worlds[0]->player.pos });
+
+        // Where B shows A, and when A was there.
+        for (const auto& [v, xf] : b.others) {
+            if (std::fabs(xf.pos.z - 5.f) > 0.1f || xf.pos.x < 15.f || xf.pos.x > 125.f)
+                continue;
+
+            const double s_WasAt = (xf.pos.x - 10.f) / 3.f + std::floor(t / 40.0) * 40.0;
+            const double s_Lag = t - s_WasAt;
+
+            if (s_Lag < 0.0 || s_Lag > 5.0)
+                continue;
+
+            s_WorstLag = std::max(s_WorstLag, s_Lag);
+            s_SumLag += s_Lag;
+            ++s_Samples;
+            s_WorstGap = std::max(s_WorstGap, static_cast<float>(s_Lag * 3.0));
+        }
+    };
+    g.Step(8.0);
+
+    REQUIRE(s_Samples > 100);
+    const double s_Mean = s_SumLag / s_Samples;
+    std::printf("    guest to guest, through the host: %.0f ms behind on average, %.0f ms at worst\n", s_Mean * 1000.0, s_WorstLag * 1000.0);
+    CHECK(s_Mean < 0.45);
+    CHECK(s_WorstLag < 0.7);
+}
+
+TEST(PlayerHub_ALeavingGuestIsGoneForTheOthers) {
+    ThreeUp u(53);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    g.guests[1]->Leave("bye", g.t);
+    g.Step(1.0);
+
+    CHECK(g.worlds[0]->others.size() == 1);
+    CHECK(g.worlds[2]->others.size() == 1);
+    CHECK(HasNoteContaining(*g.worlds[0], "B left"));
+    CHECK(g.guests[0]->OtherPlayers().size() == 1);
+}
+
+// A guest on the upstream mod (0.15.0) still plays: as a game of two with the host, told there is
+// more, and never sent what its mod can't read (a malformed packet would be dropped whole).
+TEST(PlayerHub_AnOldModGuestStillPlays) {
+    ThreeUp u(54, "C");
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    CHECK(g.worlds[2]->others.empty());
+    CHECK(g.guests[2]->Status().stats.packetsMalformed == 0);
+    CHECK(std::any_of(g.worlds[2]->chat.begin(), g.worlds[2]->chat.end(), [](const std::string& l) { return l.find("Update HITMAN Co-op") != std::string::npos; }));
+
+    // The others still see C.
+    CHECK(g.worlds[0]->others.size() == 2);
+    CHECK(g.worlds[1]->others.size() == 2);
+
+    g.Step(5.0);
+    CHECK(g.guests[2]->Synced());
+    CHECK(g.guests[2]->Status().stats.packetsMalformed == 0);
+}
+
+// For comparison: the host as a guest sees them (one hop), on the same link.
+TEST(PlayerHub_TheHostIsSeenALittleLater) {
+    ThreeUp u(55);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+    double s_Sum = 0.0, s_Worst = 0.0;
+    int s_Samples = 0;
+    g.onStep = [&](double t) {
+        g.hostWorld.player.pos = { 10.f + static_cast<float>(std::fmod(t, 40.0)) * 3.f, 0.f, -5.f };
+        const Vec3 p = g.worlds[1]->remoteXf.pos;
+
+        if (t > 50.0 && std::fabs(p.z + 5.f) < 0.1f && p.x > 15.f && p.x < 125.f) {
+            const double s_Lag = t - ((p.x - 10.f) / 3.f + std::floor(t / 40.0) * 40.0);
+
+            if (s_Lag >= 0.0 && s_Lag < 5.0) {
+                s_Sum += s_Lag;
+                s_Worst = std::max(s_Worst, s_Lag);
+                ++s_Samples;
+            }
+        }
+    };
+    g.Step(78.0);
+    REQUIRE(s_Samples > 100);
+    std::printf("    host to guest, direct: %.0f ms behind on average, %.0f ms at worst\n", s_Sum / s_Samples * 1000.0, s_Worst * 1000.0);
 }

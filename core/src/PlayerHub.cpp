@@ -28,6 +28,19 @@ public:
     std::vector<uint64_t> watched;
     bool restartAsked = false;
 
+    // This guest's 47 as it arrived (its own clock), to pass on to the other guests (games of three or four).
+    std::vector<std::pair<uint32_t, Transform>> xfIn;
+    Pose pose;
+    uint32_t poseTimeMs = 0;
+    uint32_t posesIn = 0;
+    bool poseWaiting = false;
+    OutfitDesc outfit;
+    std::vector<int16_t> skeleton;
+    std::string name;
+    uint32_t infoVersion = 0;          // 0: nobody here; bumped when who they are or how they look changes
+    std::vector<uint32_t> infoSent;    // the version each other guest has of every slot (index: slot)
+    bool toldOldMod = false;
+
     // Logging, scene and our 47: straight through.
     bool LogEnabled(LogLevel p_Level) const override { return m_World.LogEnabled(p_Level); }
     void Log(LogLevel p_Level, const char* p_Category, const std::string& p_Text) override {
@@ -48,6 +61,19 @@ public:
     void Notify(const std::string& p_Text) override { m_World.Notify(p_Text); }
 
     // The guest's stand-in.
+    void OnPartnerAvatarArrived(uint32_t p_TimeMs, const Transform& p_Xf) override {
+        if (m_Hub.m_Sessions.size() > 1 && xfIn.size() < 64)
+            xfIn.push_back({ p_TimeMs, p_Xf });
+    }
+    // Every other pose (15 a second): a pose is the biggest stream, and the stand-ins blend between.
+    void OnPartnerPoseArrived(uint32_t p_TimeMs, const Pose& p_Pose) override {
+        if (m_Hub.m_Sessions.size() > 1 && (++posesIn % 2) == 0) {
+            pose = p_Pose;
+            poseTimeMs = p_TimeMs;
+            poseWaiting = true;
+        }
+    }
+
     void ShowRemoteAvatar(const Transform& p_Xf) override {
         if (view == 0) m_World.ShowRemoteAvatar(p_Xf);
         else if (view > 0) m_World.ShowOtherAvatar(view, p_Xf);
@@ -57,10 +83,20 @@ public:
         else if (view > 0) m_World.HideOtherAvatar(view);
     }
     void SetRemoteOutfit(const OutfitDesc& p_Outfit) override {
+        if (outfit != p_Outfit) {
+            outfit = p_Outfit;
+            ++infoVersion;
+        }
+
         if (view == 0) m_World.SetRemoteOutfit(p_Outfit);
         else if (view > 0) m_World.SetOtherOutfit(view, p_Outfit);
     }
     void SetRemoteSkeleton(const std::vector<int16_t>& p_Parents) override {
+        if (skeleton != p_Parents) {
+            skeleton = p_Parents;
+            ++infoVersion;
+        }
+
         if (view == 0) m_World.SetRemoteSkeleton(p_Parents);
         else if (view > 0) m_World.SetOtherSkeleton(view, p_Parents);
     }
@@ -420,7 +456,96 @@ void PlayerHub::Tick(double p_Now, float p_Dt) {
         }
     }
 
+    if (m_Sessions.size() > 1)
+        RelayOthers(p_Now);
+
     std::erase_if(m_KilledForGuest, [&](const auto& e) { return p_Now - e.second.at > c_KilledForGuestWindow; });
+}
+
+// Each guest's 47, as shown here, to the other guests whose mod shows them (games of three or four).
+void PlayerHub::RelayOthers(double p_Now) {
+    const size_t s_Count = m_Sessions.size();
+
+    for (size_t s = 0; s < s_Count; ++s) {
+        Slot& s_Slot = *m_Slots[s];
+        const bool s_Here = m_Sessions[s]->Status().state == SessionState::Connected;
+
+        if (s_Here) {
+            const std::string s_Name = NameOf(static_cast<int>(s));
+
+            if (s_Slot.infoVersion == 0 || s_Name != s_Slot.name) {
+                s_Slot.name = s_Name;
+                ++s_Slot.infoVersion;
+            }
+        }
+        else if (s_Slot.infoVersion != 0) {
+            s_Slot.infoVersion = 0;
+            s_Slot.name.clear();
+            s_Slot.outfit = {};
+            s_Slot.skeleton.clear();
+            s_Slot.xfIn.clear();
+            s_Slot.poseWaiting = false;
+        }
+
+        s_Slot.infoSent.resize(s_Count, 0);
+    }
+
+    // Who they are: on a change, and to a guest that just came (reliable).
+    for (size_t t = 0; t < s_Count; ++t) {
+        Slot& s_To = *m_Slots[t];
+        Session& s_Session = *m_Sessions[t];
+
+        if (s_Session.Status().state != SessionState::Connected) {
+            std::fill(s_To.infoSent.begin(), s_To.infoSent.end(), 0u);
+            s_To.toldOldMod = false;
+            continue;
+        }
+
+        if (!s_Session.PeerSeesOthers()) {
+            if (!s_To.toldOldMod && Guests() > 1) {
+                s_To.toldOldMod = true;
+                s_Session.SendChat("There are more players in this game. Update HITMAN Co-op to see them.", false);
+            }
+
+            continue;
+        }
+
+        for (size_t s = 0; s < s_Count; ++s) {
+            if (s == t || s_To.infoSent[s] == m_Slots[s]->infoVersion)
+                continue;
+
+            const Slot& s_From = *m_Slots[s];
+            MsgOtherInfo s_Info;
+            s_Info.player = static_cast<uint8_t>(s + 1);
+            s_Info.present = s_From.infoVersion != 0 ? 1 : 0;
+            s_Info.name = s_From.name;
+            s_Info.outfitRepository = s_From.outfit.repositoryId;
+            s_Info.outfitCharset = s_From.outfit.charset;
+            s_Info.outfitVariation = s_From.outfit.variation;
+            s_Info.skeleton = s_From.skeleton;
+            s_Session.SendOtherInfo(s_Info);
+            s_To.infoSent[s] = s_From.infoVersion;
+        }
+    }
+
+    // Where they are and how they stand: passed on as it arrives.
+    for (size_t s = 0; s < s_Count; ++s) {
+        Slot& s_From = *m_Slots[s];
+
+        for (size_t t = 0; t < s_Count; ++t) {
+            if (t == s || s_From.infoVersion == 0)
+                continue;
+
+            for (const auto& [s_TimeMs, s_Xf] : s_From.xfIn)
+                m_Sessions[t]->SendOtherAvatar(static_cast<uint8_t>(s + 1), s_TimeMs, s_Xf);
+
+            if (s_From.poseWaiting)
+                m_Sessions[t]->SendOtherPose(static_cast<uint8_t>(s + 1), s_From.poseTimeMs, s_From.pose);
+        }
+
+        s_From.xfIn.clear();
+        s_From.poseWaiting = false;
+    }
 }
 
 void PlayerHub::OnLocalSceneLoaded() {

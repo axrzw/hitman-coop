@@ -106,6 +106,9 @@ public:
     // Host: who runs which NPC changed (p_Reset: everything is the host's again).
     virtual void OnNpcOwners(const std::vector<NpcOwnership>& /*p_Changes*/, bool /*p_Reset*/) {}
     // The other players' stand-ins (p_Player 1, 2, ...; the partner's is the remote avatar above).
+    // Host: the partner's 47 as it arrives (their clock), before it is played back here.
+    virtual void OnPartnerAvatarArrived(uint32_t /*p_TimeMs*/, const Transform& /*p_Xf*/) {}
+    virtual void OnPartnerPoseArrived(uint32_t /*p_TimeMs*/, const Pose& /*p_Pose*/) {}
     virtual void ShowOtherAvatar(int /*p_Player*/, const Transform& /*p_Xf*/) {}
     virtual void HideOtherAvatar(int /*p_Player*/) {}
     virtual void SetOtherOutfit(int /*p_Player*/, const OutfitDesc& /*p_Outfit*/) {}
@@ -117,7 +120,7 @@ public:
 
 struct SessionConfig {
     std::string playerName = "Agent";
-    std::string modVersion = "0.15.0";
+    std::string modVersion = "0.15.0+mp1"; // kMultiTag: this mod plays games of three or four
     std::string gameVersion = "unknown";
 
     double connectTimeout = 10.0;
@@ -307,6 +310,16 @@ public:
     bool Synced() const { return IsSynced(); }
 
     SessionConfig& Config() { return m_Config; }
+
+    // Games of three or four (PlayerHub), host: the other guests, sent on to this session's guest.
+    // Only to a guest whose mod knows them (PeerSeesOthers); the rest is a game of two.
+    bool PeerSeesOthers() const { return m_PeerSeesOthers; }
+    // p_TimeMs: that guest's own clock (the stream is passed on as it came, played back once, here).
+    void SendOtherAvatar(uint8_t p_Player, uint32_t p_TimeMs, const Transform& p_Xf);
+    void SendOtherPose(uint8_t p_Player, uint32_t p_TimeMs, const Pose& p_Pose);
+    void SendOtherInfo(const MsgOtherInfo& p_Info);
+    // Client: the other guests heard of (their names, by the host's number).
+    std::vector<std::string> OtherPlayers() const;
 
 private:
     void ReceivePackets(double p_Now);
@@ -499,6 +512,23 @@ private:
     double m_ConnectStart = 0.0;
     double m_PeerAcceptedAt = 0.0;
     bool m_PeerHandshaken = false;
+    bool m_PeerSeesOthers = false;
+
+    // Client, games of three or four: the other guests, each shown as one of our extra stand-ins.
+    struct Other {
+        SnapshotBuffer xf;
+        PoseBuffer pose;
+        int view = 0;          // ShowOtherAvatar's p_Player here (1, 2, 3)
+        double lastData = -100.0;
+        bool shown = false;
+        std::string name;
+    };
+    std::unordered_map<uint8_t, Other> m_Others;
+    Transform m_OtherXfScratch;
+    Pose m_OtherPoseScratch;
+    Other& OtherFor(uint8_t p_Player);
+    void PlayOthers(double p_Now);
+    void HideOthers();
 
     // Scene. The host owns the epoch counter; every mission load gets a new epoch so
     // late packets from a previous mission can never touch the current one.

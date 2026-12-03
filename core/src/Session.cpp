@@ -123,6 +123,7 @@ void Session::Leave(const std::string& p_Reason, double p_Now) {
     }
 
     ResetSceneState();
+    HideOthers();
     m_Conn.reset();
     m_Socket.reset();
     m_Role = SessionRole::None;
@@ -153,6 +154,7 @@ void Session::KickPeer(const std::string& p_Reason, double p_Now) {
 void Session::Fail(const std::string& p_Reason) {
     Log(LogLevel::Warn, "net", "session ended: %s%s", p_Reason.c_str(), LinkSummary().c_str());
     ResetSceneState();
+    HideOthers();
     m_Conn.reset();
     m_Socket.reset();
     m_Role = SessionRole::None;
@@ -179,6 +181,7 @@ void Session::DropPeer(const std::string& p_Reason) {
     m_PeerName.clear();
     m_PeerGameVersion.clear();
     m_PeerHandshaken = false;
+    m_PeerSeesOthers = false;
     m_PeerReadyEpoch = 0;
     m_HasRemoteOutfit = false;
     m_World.Notify(p_Reason);
@@ -192,6 +195,17 @@ void Session::ResetSceneState() {
     m_RemoteAvatar.Clear();
     m_RemotePose.Clear();
     ResetVictim();
+
+    // The other guests' stand-ins go with the scene; who they are stays known.
+    for (auto& [s_Player, s_Other] : m_Others) {
+        if (s_Other.shown)
+            m_World.HideOtherAvatar(s_Other.view);
+
+        s_Other.shown = false;
+        s_Other.xf.Clear();
+        s_Other.pose.Clear();
+        s_Other.lastData = -100.0;
+    }
     m_HostNpcAlive.clear();
     m_DeadSince.clear();
     m_HostNpcs.clear();
@@ -792,6 +806,9 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
                 if (!p_Msg.late) {
                     m_RemoteAvatarLast = s_State.xf;
                     m_HaveRemoteAvatar = true;
+
+                    if (m_Role == SessionRole::Host)
+                        m_World.OnPartnerAvatarArrived(s_State.timeMs, s_State.xf);
                 }
             }
 
@@ -804,7 +821,70 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
             if (Decode(p_Msg.payload, s_Pose) && IsSynced() && s_Pose.epoch == m_Epoch) {
                 m_RemotePose.Push(p_Now, s_Pose.timeMs, s_Pose.pose);
                 ++m_PosesReceived;
+
+                if (m_Role == SessionRole::Host && !p_Msg.late)
+                    m_World.OnPartnerPoseArrived(s_Pose.timeMs, s_Pose.pose);
             }
+
+            break;
+        }
+
+        case MsgType::OtherAvatar: {
+            MsgOtherAvatar s_Other;
+
+            if (m_Role == SessionRole::Client && Decode(p_Msg.payload, s_Other) && IsSynced() && s_Other.epoch == m_Epoch &&
+                s_Other.player >= 1 && s_Other.player <= 3) {
+                Other& s_It = OtherFor(s_Other.player);
+                s_It.xf.Push(p_Now, s_Other.timeMs, s_Other.xf);
+                s_It.lastData = p_Now;
+            }
+
+            break;
+        }
+
+        case MsgType::OtherPose: {
+            MsgOtherPose s_Other;
+
+            if (m_Role == SessionRole::Client && Decode(p_Msg.payload, s_Other) && IsSynced() && s_Other.body.epoch == m_Epoch) {
+                if (const auto s_It = m_Others.find(s_Other.player); s_It != m_Others.end())
+                    s_It->second.pose.Push(p_Now, s_Other.body.timeMs, s_Other.body.pose);
+            }
+
+            break;
+        }
+
+        case MsgType::OtherInfo: {
+            MsgOtherInfo s_Info;
+
+            if (m_Role != SessionRole::Client || !Decode(p_Msg.payload, s_Info) || s_Info.player < 1 || s_Info.player > 3)
+                break;
+
+            if (!s_Info.present) {
+                if (const auto s_It = m_Others.find(s_Info.player); s_It != m_Others.end()) {
+                    if (s_It->second.shown)
+                        m_World.HideOtherAvatar(s_It->second.view);
+
+                    if (!s_It->second.name.empty())
+                        m_World.Notify(s_It->second.name + " left.");
+
+                    m_Others.erase(s_It);
+                }
+
+                break;
+            }
+
+            Other& s_It = OtherFor(s_Info.player);
+
+            if (s_It.name.empty() && !s_Info.name.empty())
+                m_World.Notify(s_Info.name + " is in the game too.");
+
+            s_It.name = s_Info.name;
+
+            if (!s_Info.outfitRepository.empty())
+                m_World.SetOtherOutfit(s_It.view, { s_Info.outfitRepository, s_Info.outfitCharset, s_Info.outfitVariation });
+
+            if (!s_Info.skeleton.empty())
+                m_World.SetOtherSkeleton(s_It.view, s_Info.skeleton);
 
             break;
         }
@@ -1134,6 +1214,7 @@ void Session::HandleHello(const MsgHello& p_Hello, double p_Now) {
     m_PeerName = p_Hello.playerName.empty() ? "Your friend" : p_Hello.playerName;
     m_PeerGameVersion = p_Hello.gameVersion;
     m_PeerModVersion = p_Hello.modVersion;
+    m_PeerSeesOthers = SeesOthers(p_Hello.modVersion);
     m_PeerReadyEpoch = 0;
     m_State = SessionState::Connected;
     m_Message = m_PeerName + " joined.";
@@ -1338,6 +1419,9 @@ void Session::UpdateAvatar(double p_Now) {
 
         m_NextAvatarSend = std::max(m_NextAvatarSend + m_Config.avatarInterval, p_Now);
     }
+
+    if (!m_Others.empty())
+        PlayOthers(p_Now);
 
     PlayPair(m_RemoteAvatar, m_RemotePose);
     PlayPair(m_VictimXf, m_VictimPose);
@@ -1921,6 +2005,96 @@ void Session::UpdateSharedNpcs(double p_Now) {
     }
 
     UpdatePuppets(p_Now);
+}
+
+Session::Other& Session::OtherFor(uint8_t p_Player) {
+    if (const auto s_It = m_Others.find(p_Player); s_It != m_Others.end())
+        return s_It->second;
+
+    Other& s_New = m_Others[p_Player];
+
+    for (int v = 1; v <= 3 && s_New.view == 0; ++v)
+        if (std::none_of(m_Others.begin(), m_Others.end(), [&](const auto& e) { return e.second.view == v; }))
+            s_New.view = v;
+
+    return s_New;
+}
+
+// The other guests, played back on the same delay rules as the partner. One not heard from for 3 s
+// is hidden (it comes back with its stream).
+void Session::PlayOthers(double p_Now) {
+    for (auto& [s_Player, s_Other] : m_Others) {
+        if (s_Other.view == 0)
+            continue;
+
+        if (p_Now - s_Other.lastData > 3.0) {
+            if (s_Other.shown) {
+                m_World.HideOtherAvatar(s_Other.view);
+                s_Other.shown = false;
+            }
+
+            continue;
+        }
+
+        PlayPair(s_Other.xf, s_Other.pose);
+
+        if (s_Other.xf.Sample(p_Now, m_OtherXfScratch)) {
+            m_World.ShowOtherAvatar(s_Other.view, m_OtherXfScratch);
+            s_Other.shown = true;
+
+            if (s_Other.pose.Sample(p_Now, m_OtherPoseScratch))
+                m_World.ShowOtherPose(s_Other.view, m_OtherPoseScratch);
+        }
+    }
+}
+
+void Session::HideOthers() {
+    for (auto& [s_Player, s_Other] : m_Others)
+        if (s_Other.shown && s_Other.view != 0)
+            m_World.HideOtherAvatar(s_Other.view);
+
+    m_Others.clear();
+}
+
+std::vector<std::string> Session::OtherPlayers() const {
+    std::vector<std::string> s_Out;
+
+    for (const auto& [s_Player, s_Other] : m_Others)
+        if (!s_Other.name.empty())
+            s_Out.push_back(s_Other.name);
+
+    return s_Out;
+}
+
+void Session::SendOtherAvatar(uint8_t p_Player, uint32_t p_TimeMs, const Transform& p_Xf) {
+    if (!m_PeerSeesOthers || !IsSynced() || !m_Conn)
+        return;
+
+    MsgOtherAvatar s_Msg;
+    s_Msg.epoch = m_Epoch;
+    s_Msg.player = p_Player;
+    s_Msg.timeMs = p_TimeMs;
+    s_Msg.xf = p_Xf;
+    m_Conn->SendUnreliable(MsgType::OtherAvatar, Encode(s_Msg));
+}
+
+void Session::SendOtherPose(uint8_t p_Player, uint32_t p_TimeMs, const Pose& p_Pose) {
+    if (!m_PeerSeesOthers || !IsSynced() || !m_Conn)
+        return;
+
+    MsgOtherPose s_Msg;
+    s_Msg.player = p_Player;
+    s_Msg.body.epoch = m_Epoch;
+    s_Msg.body.timeMs = p_TimeMs;
+    s_Msg.body.pose = p_Pose;
+    m_Conn->SendUnreliable(MsgType::OtherPose, Encode(s_Msg));
+}
+
+void Session::SendOtherInfo(const MsgOtherInfo& p_Info) {
+    if (!m_PeerSeesOthers || m_State != SessionState::Connected || !m_Conn)
+        return;
+
+    m_Conn->SendReliable(MsgType::OtherInfo, Encode(p_Info));
 }
 
 void Session::PlayPair(SnapshotBuffer& p_Xf, PoseBuffer& p_Pose) {

@@ -59,10 +59,19 @@ enum class MsgType : uint8_t {
     PlayerState,
     NpcCheck,
     NpcClaim,
+    // Games of three or four, host -> a guest whose mod knows them (see kMultiTag): the other guests.
+    OtherAvatar,
+    OtherPose,
+    OtherInfo,
     Count,
 };
 
 const char* MsgTypeName(MsgType p_Type);
+
+// In a mod version (MsgHello::modVersion), says the mod plays games of three or four: a host sends
+// the Other* messages only to such a guest (an older mod would take the whole packet as malformed).
+constexpr const char* kMultiTag = "+mp";
+inline bool SeesOthers(const std::string& p_ModVersion) { return p_ModVersion.find(kMultiTag) != std::string::npos; }
 
 struct SceneDesc {
     std::string scene;
@@ -224,6 +233,40 @@ struct MsgNpcPose {
 
     // Lays this over p_Base (the receiver's last full pose of this NPC). False if it can't be.
     bool ApplyTo(Pose& p_Base) const;
+
+    void Write(ByteWriter& w) const;
+    bool Read(ByteReader& r);
+};
+
+// Another guest's 47, as the host shows it (p_Player 1-3: the host's number for that guest). Unreliable.
+struct MsgOtherAvatar {
+    uint32_t epoch = 0;
+    uint8_t player = 0;
+    uint32_t timeMs = 0; // the host's clock
+    Transform xf;
+
+    void Write(ByteWriter& w) const;
+    bool Read(ByteReader& r);
+};
+
+// Its skeleton pose. Unreliable.
+struct MsgOtherPose {
+    uint8_t player = 0;
+    MsgPose body; // epoch, the host's clock and the pose
+
+    void Write(ByteWriter& w) const;
+    bool Read(ByteReader& r);
+};
+
+// Who that guest is, their outfit and skeleton; present 0: they left. Reliable, on a change.
+struct MsgOtherInfo {
+    uint8_t player = 0;
+    uint8_t present = 1;
+    std::string name;
+    std::string outfitRepository;
+    int32_t outfitCharset = 0;
+    int32_t outfitVariation = 0;
+    std::vector<int16_t> skeleton;
 
     void Write(ByteWriter& w) const;
     bool Read(ByteReader& r);
