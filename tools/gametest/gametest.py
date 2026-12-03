@@ -1067,7 +1067,47 @@ def scenario_installers(r, ctx):
         r.check(f"installers: Linux, game {version}: uninstall leaves only the game", out.returncode == 0 and left == ["HITMAN3.exe"], left[:5])
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup}
+def scenario_partnerdown(g, r, ctx):
+    """The partner's own kill and knock-out, the way co-op really does them (not the test-only
+    takedown/knockout commands): the bot kills the NPC nearest our 47, then knocks out the next one.
+    Our game must put each down too, and the sync check must agree. In a mission with the bot (after npc)."""
+    if not g.status() or not g.status().get("synced"):
+        r.check("partnerdown needs the npc scenario first (in sync with the bot)", False)
+        return
+    partner = ctx["partner"]
+    partner.send("orbit")  # back by our 47: the NPCs near it are ours, not puppets
+    time.sleep(6)
+
+    s0 = len(g.log())
+    partner.send("kill")
+    line = g.wait_log(r"client killed ([0-9a-f]{16}): killed here too", 10, s0)
+    r.check("partnerdown: the partner's kill reaches our game", line is not None, line)
+    if line:
+        npc = re.search(r"client killed ([0-9a-f]{16})", line).group(1)
+        time.sleep(6)  # it falls and comes to rest
+        s1 = len(g.log())
+        g.command("body")
+        body = g.wait_log(r"body +\| ", 5, s1)
+        r.check("partnerdown: the NPC the partner killed lies dead here", body is not None and "dead=1" in body, body)
+        check = g.wait_log(r"sync check: \d+ NPCs", 15, s1)
+        r.check("partnerdown: after the kill both games agree who is down", check is not None and " 0 alive in one and down in the other" in check,
+                (check or "")[:300])
+        r.note(f"partnerdown: killed {npc}")
+        g.shot("partnerdown-killed")
+
+    s2 = len(g.log())
+    partner.send("ko")
+    time.sleep(8)
+    s3 = len(g.log())
+    check = g.wait_log(r"sync check: \d+ NPCs", 15, s3)
+    r.check("partnerdown: after the partner's knock-out both games agree who is down",
+            check is not None and " 0 alive in one and down in the other" in check, (check or "")[:300])
+    r.note("partnerdown log: " + " / ".join(l[40:200] for l in g.log()[s2:s3] if "npc" in l or "kill" in l or "knock" in l)[:1500])
+    g.shot("partnerdown-ko")
+    r.check("partnerdown: no crash", g.running() and not os.path.exists(g.cmd + ".crash"))
+
+
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "partnerdown": scenario_partnerdown}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 
