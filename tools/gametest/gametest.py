@@ -3,7 +3,7 @@
 bot (HitmanCoop-NetTest.exe bot) as the partner and a local relay, and writes what it saw.
 
     python -I tools/gametest/gametest.py --game "C:/.../steamapps/common/HITMAN 3" [scenarios...]
-        scenarios: smoke (default), npc, restart, netsim, installers; "all" runs every one
+        scenarios: smoke (default), npc, restart, multi, netsim, installers; "all" runs every one
         --keep        leave the tested build installed (default: put back what was there)
         --version V   the build to test (default: the one in plugin/Src/CoopText.h), from
                       _dist/HitmanCoop-V (run tools/package.ps1 first)
@@ -23,6 +23,9 @@ What the scenarios check:
            sync check finds them in place, their AI is skipped; the bot stops sending them:
            they get their own AI back; the bot comes back: they return to the host.
   restart  (after npc) the mission restarted with the bot in it: no crash, in sync again.
+  multi    a game of four: host, three named bots join: all in sync, the others' name tags,
+           every bot sees the other two, NPCs shared between four games stay in place, the mod's
+           cost per frame, a fourth guest is told the game is full, one leaves and two play on.
   installers  no game needed: fake 3.290 and 3.280 game folders (with another mod already in),
            the Windows installer and, through WSL, the Linux one: the right build goes in, the
            other mod stays, uninstall puts everything back.
@@ -301,11 +304,14 @@ class Game:
 class Partner:
     """A local relay and the test bot joining through it."""
 
-    def __init__(self, results, nettest):
+    def __init__(self, results, nettest, number=1, name=None):
         self.results = results
         self.nettest = nettest
-        self.cmd = os.path.join(results, "bot-cmd.txt")
-        self.out_path = os.path.join(results, "bot.log")
+        # Games of three or four: bot 2, 3... have their own files and a name of their own.
+        tag = "bot" if number == 1 else f"bot{number}"
+        self.cmd = os.path.join(results, f"{tag}-cmd.txt")
+        self.out_path = os.path.join(results, f"{tag}.log")
+        self.name = name
         self.relay = None
         self.bot = None
 
@@ -320,8 +326,17 @@ class Partner:
 
     def join(self, code, relay):
         self.bot_out = open(self.out_path, "w")
-        self.bot = subprocess.Popen([self.nettest, "bot", code, self.cmd, "--relay", relay], stdout=self.bot_out, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL)
+        args = [self.nettest, "bot", code, self.cmd, "--relay", relay] + (["--name", self.name] if self.name else [])
+        self.bot = subprocess.Popen(args, stdout=self.bot_out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+    def wait_output(self, pattern, timeout, since=0):
+        end = time.time() + timeout
+        while time.time() < end:
+            for line in self.output()[since:]:
+                if re.search(pattern, line):
+                    return line
+            time.sleep(0.25)
+        return None
 
     def send(self, text):
         end = time.time() + 10
@@ -435,6 +450,7 @@ def scenario_npc(g, r, ctx):
     to_freeform(g, r)
     p = ctx["partner"]
     relay = p.start_relay()
+    ctx["relay"] = relay
     g.command(f"relay {relay}")
     g.command("host")
     s = g.wait("a join code", lambda s: s.get("relay", {}).get("code"), 30)
@@ -1107,7 +1123,111 @@ def scenario_partnerdown(g, r, ctx):
     r.check("partnerdown: no crash", g.running() and not os.path.exists(g.cmd + ".crash"))
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "partnerdown": scenario_partnerdown}
+def scenario_multi(g, r, ctx):
+    """A game of four: our game hosts, three bots join through the local relay (the mod's default is
+    up to 4 players). Checks the game holds them all: everyone in sync, the others' name tags, NPCs
+    shared between four games without two running one, a fourth guest turned away, a guest leaving
+    while the others play on, the mod's cost per frame, and no crash. Runs on its own or after npc."""
+    def soft_wait(what, test, timeout):  # a check that fails here is reported, the rest still runs
+        try:
+            return g.wait(what, test, timeout)
+        except Failed:
+            return g.status() or {}
+
+    if not g.running():
+        g.launch()
+        to_title(g, r)
+    first = ctx["partner"]
+    bots = [first]
+    if g.status() and g.status().get("synced"):
+        relay = ctx["relay"]
+        code = g.status().get("relay", {}).get("code")
+    else:
+        to_freeform(g, r)
+        relay = first.start_relay()
+        ctx["relay"] = relay
+        g.command(f"relay {relay}")
+        g.command("host")
+        s = g.wait("a join code", lambda s: s.get("relay", {}).get("code"), 30)
+        code = s["relay"]["code"]
+        first.name = first.name or "Bot one"
+        first.join(code, relay)
+        g.wait("the first bot in sync", lambda s: s.get("synced"), 60)
+    r.check("multi: hosting for up to 4 players (3 guests)", g.status().get("maxGuests") == 3, g.status().get("maxGuests"))
+
+    for number, name in ((2, "Bot two"), (3, "Bot three")):
+        bot = Partner(ctx["results"], ctx["nettest"], number, name)
+        ctx.setdefault("extra_bots", []).append(bot)
+        bot.join(code, relay)
+        bots.append(bot)
+        time.sleep(2)
+    s = soft_wait("three guests in sync", lambda s: len(s.get("players", [])) == 3 and all(p["synced"] for p in s["players"]), 90)
+    players = s.get("players", [])
+    r.check("multi: three bots join and all are in sync", len(players) == 3 and all(p["synced"] for p in players),
+            [(p["name"], p["synced"]) for p in players])
+    r.check("multi: every guest's mod shows the others", all(p.get("seesOthers") for p in players), players)
+    s = soft_wait("two name tags", lambda s: s.get("othersShown") == 2, 20)
+    r.check("multi: the partner's stand-in and two other players' name tags", s.get("partnerSpawned") and s.get("othersShown") == 2,
+            (s.get("partnerSpawned"), s.get("othersShown")))
+
+    # They spread out: one by our 47, one where NPCs are away from it, one walking a line.
+    first.send("orbit")
+    spot = numbers(s.get("shared", ""), r"spot (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)")
+    if spot:
+        bots[1].send("at {:.1f} {:.1f} {:.1f}".format(*spot))
+    bots[2].send("line")
+    time.sleep(5)
+    for bot in bots:
+        since = len(bot.output())
+        bot.send("others")
+        line = bot.wait_output(r"Others: \d+ shown", 8, since)
+        r.check(f"multi: {bot.name or 'bot'} sees the two other guests", line is not None and "Others: 2 shown" in line, line)
+    g.shot("multi-four")
+    g.command("openwindow on")
+    time.sleep(1.5)
+    g.shot("ui-multi")
+    g.command("openwindow off")
+
+    # Played for 40 s: NPCs shared between four games, and what it costs our game.
+    costs = []
+    end = time.time() + 40
+    while time.time() < end:
+        s = g.status() or {}
+        costs.append(s.get("v10", {}).get("modCostMs", 0))
+        time.sleep(2)
+    r.metrics["multi mod cost per frame ms (max, mean)"] = (round(max(costs), 2), round(sum(costs) / len(costs), 2)) if costs else None
+    check = s.get("npc", {}).get("check", {})
+    r.check("multi: the sync check with three guests finds every NPC in place", check.get("compared", 0) > 0 and check.get("outOfPlace") == 0, check)
+    for bot in bots:
+        since = len(bot.output())
+        bot.send("npcs")
+        line = bot.wait_output(r"NPCs: \d+ listed", 8, since)
+        r.metrics[f"multi {bot.name} npcs"] = (line or "")[11:260]
+        r.check(f"multi: {bot.name} agrees with the host on the NPCs", line is not None and " 0 over 5 m" in line, (line or "")[:260])
+    r.check("multi: still all in sync after 40 s", len(s.get("players", [])) == 3 and all(p["synced"] for p in s["players"]), s.get("players"))
+
+    # A fourth guest is turned away.
+    fourth = Partner(ctx["results"], ctx["nettest"], 4, "Bot four")
+    ctx["extra_bots"].append(fourth)
+    fourth.join(code, relay)
+    line = fourth.wait_output(r"full", 30)
+    r.check("multi: a fourth guest is told the game is full", line is not None, line)
+    fourth.stop()
+    r.check("multi: the three are still in", len((g.status() or {}).get("players", [])) == 3, (g.status() or {}).get("players"))
+
+    # One leaves: the others play on, and stop seeing them.
+    bots[2].send("quit")
+    s = soft_wait("two guests", lambda s: len(s.get("players", [])) == 2, 30)
+    r.check("multi: a guest leaves and two play on", len(s.get("players", [])) == 2 and all(p["synced"] for p in s["players"]), s.get("players"))
+    time.sleep(3)
+    since = len(first.output())
+    first.send("others")
+    line = first.wait_output(r"Others: \d+ shown", 8, since)
+    r.check("multi: the one who left is gone for the others", line is not None and "Others: 1 shown" in line, line)
+    r.check("multi: no crash", g.running() and not os.path.exists(g.cmd + ".crash"))
+
+
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "partnerdown": scenario_partnerdown, "multi": scenario_multi}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 
@@ -1177,6 +1297,8 @@ def main():
                     break
         finally:
             ctx["partner"].stop()
+            for bot in ctx.get("extra_bots", []):
+                bot.stop()
             closed = g.close()
             # Put the game folder back first: nothing after this may stop that (a locked report
             # file once did, and the next run backed up the tested build as "the original").

@@ -50,6 +50,15 @@ public:
             s_It->second.shown = false;
     }
     void SetOtherName(int p_Player, const std::string& p_Name) override { m_Others[p_Player].name = p_Name; }
+    // Games of three or four: the other players shown now (name tags), for the test status.
+    size_t OthersShown() const {
+        size_t s_Count = 0;
+
+        for (const auto& [s_Player, s_Other] : m_Others)
+            s_Count += s_Other.shown ? 1 : 0;
+
+        return s_Count;
+    }
     void HideRemoteAvatar() override;
     void SetRemoteOutfit(const coop::OutfitDesc& p_Outfit) override;
     bool GetLocalPose(coop::Pose& p_Out) override;

@@ -2290,6 +2290,22 @@ void HitmanCoop::RunTestChannel(double p_Now) {
            << ",\"partnerSignal\":" << m_World.m_PartnerSignal << ",\"missions\":" << m_Record.missions
            << ",\"hidden\":" << (m_HideOverlay ? "true" : "false") << ",\"partnerStill\":" << (p_Now - m_PartnerMovedAt) << "}";
 
+    // Games of three or four: everyone in the game, and the others' name tags shown.
+    s_Json << ",\"maxGuests\":" << (m_Session ? m_Session->MaxGuests() : 1) << ",\"othersShown\":" << m_World.OthersShown() << ",\"players\":[";
+
+    if (m_Session) {
+        bool s_FirstPlayer = true;
+
+        for (const auto& s_Player : m_Session->Players()) {
+            s_Json << (s_FirstPlayer ? "" : ",") << "{\"name\":\"" << TestChannel::Escape(s_Player.name) << "\",\"synced\":"
+                   << (s_Player.synced ? "true" : "false") << ",\"pingMs\":" << s_Player.pingMs << ",\"seesOthers\":"
+                   << (s_Player.seesOthers ? "true" : "false") << "}";
+            s_FirstPlayer = false;
+        }
+    }
+
+    s_Json << "]";
+
     if (m_World.IsInScene())
         s_Json << ",\"camera\":" << m_World.DescribeCamera();
 

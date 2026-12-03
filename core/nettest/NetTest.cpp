@@ -27,6 +27,7 @@
 #include <timeapi.h>
 
 #include "../tests/FakeWorld.h"
+#include "coop/Party.h"
 #include "coop/RelaySocket.h"
 
 using namespace coop;
@@ -77,6 +78,8 @@ void WaitForEnter() {
 
 // The co-op relay server to use, from --relay or the build's default. Empty: direct only.
 std::string g_RelayServer = COOP_DEFAULT_RELAY;
+size_t g_Players = 2; // "--players N" (host, 2-4): a game of three or four
+std::string g_BotName = "Test bot"; // "--name": several bots in one game tell apart
 
 struct Link {
     std::unique_ptr<IDatagramSocket> socket;
@@ -189,7 +192,8 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
     SessionConfig s_Config;
     s_Config.playerName = p_Host ? "NetTest host" : "NetTest friend";
     s_Config.gameVersion = "";   // not a game: no version warning on either side
-    Session s_Session(s_World, s_Config);
+    Party s_Session(s_World, s_Config, p_Host ? g_Players - 1 : 1);
+    std::string s_PlayersSeen;
 
     if (p_Host) {
         s_World.LoadScene(c_TestScene, c_NpcCount, 0.f);
@@ -249,6 +253,19 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
 
         s_Session.Tick(s_Now, s_Dt);
         PrintNotes(s_World);
+
+        // Games of three or four: who is in, when that changes (read by test scripts).
+        if (p_Host && g_Players > 2) {
+            std::string s_Players;
+
+            for (const auto& s_Player : s_Session.Players())
+                s_Players += (s_Players.empty() ? "" : ", ") + s_Player.name + (s_Player.synced ? "" : " (joining)");
+
+            if (s_Players != s_PlayersSeen) {
+                s_PlayersSeen = s_Players;
+                std::printf("Players: %zu of %zu: %s\n", s_Session.Players().size(), g_Players - 1, s_Players.empty() ? "-" : s_Players.c_str());
+            }
+        }
 
         // The session's own log (hand-overs, the sync check, the health line), for test scripts.
         for (; s_LogSeen < s_World.logLines.size(); ++s_LogSeen)
@@ -385,6 +402,7 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
 //                  them their own AI back after 5 s
 //   npcback        send them again
 //   npcs           say how many it runs, and the last sync check
+//   others         games of three or four: how many other guests it sees, and their names
 //   quit   leave the session
 int RunBot(const std::string& p_Address, const std::string& p_CommandFile) {
     std::string s_Error;
@@ -398,7 +416,7 @@ int RunBot(const std::string& p_Address, const std::string& p_CommandFile) {
     const Endpoint s_HostEp = s_Link.host;
     FakeWorld s_World("bot");
     SessionConfig s_Config;
-    s_Config.playerName = "Test bot";
+    s_Config.playerName = g_BotName;
     s_Config.gameVersion = "";   // not a game: no version warning on either side
     Session s_Session(s_World, s_Config);
     s_Session.Join(std::move(s_Link.socket), s_HostEp, Now());
@@ -506,6 +524,15 @@ int RunBot(const std::string& p_Address, const std::string& p_CommandFile) {
             Log("NPCs: %zu listed, %zu run by us, %zu puppets, %zu dropped. Last sync check: %zu compared, %zu same, %zu 1-5 m, %zu over 5 m, %zu only the host's, %zu only ours. Worst: %s",
                 s_World.npcs.size(), s_Ours, s_World.puppets.size(), s_Dropped.size(), c.compared, c.same, c.fewMetres, c.outOfPlace, c.onlyTheirs,
                 c.onlyOurs, c.worst.empty() ? "-" : c.worst.c_str());
+        }
+        else if (p_Command == "others") {
+            // Games of three or four: the other guests (and their stand-ins) this bot sees.
+            std::string s_Names;
+
+            for (const auto& s_Name : s_Session.OtherPlayers())
+                s_Names += (s_Names.empty() ? "" : ", ") + s_Name;
+
+            Log("Others: %zu shown, %zu poses, names: %s", s_World.others.size(), s_World.otherPoses.size(), s_Names.empty() ? "-" : s_Names.c_str());
         }
         else if (p_Command == "orbit") {
             s_Orbit = true;
@@ -1087,6 +1114,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--relay" && i + 1 < argc)
             g_RelayServer = std::string(argv[++i]) == "none" ? "" : argv[i];
+        else if (std::string(argv[i]) == "--players" && i + 1 < argc)
+            g_Players = std::clamp<size_t>(static_cast<size_t>(std::max(2, std::atoi(argv[++i]))), 2, 4);
+        else if (std::string(argv[i]) == "--name" && i + 1 < argc)
+            g_BotName = argv[++i];
         else if (std::string(argv[i]) == "--seconds" && i + 1 < argc)
             g_TestLength = std::max(1.0, std::atof(argv[++i]));
         else
@@ -1126,7 +1157,9 @@ int main(int argc, char** argv) {
     }
     else {
         std::printf("Usage: HitmanCoop-NetTest host [port] | join <code or address[:port]> | bot <code or address[:port]> [command file]\n"
-                    "       add --relay host[:port] to use a different co-op server, or --relay none\n");
+                    "       add --relay host[:port] to use a different co-op server, or --relay none\n"
+                    "       add --name <name> to name a bot (several in one game)\n"
+                    "       add --players 3 or 4 to host a game of three or four\n");
     }
 
     if (s_Interactive)
