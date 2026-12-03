@@ -180,6 +180,8 @@ void SdkWorld::OnSceneCleared() {
     CrashGuards::ClearPuppets();
     m_PendingPuppets.clear();
     m_SessionPuppets.clear();
+    for (auto& [s_Player, s_Other] : m_Others)
+        s_Other.shown = false;
     m_RaisedForPeer.clear();
     m_KillEventsByName.clear();
     m_RemoteVictimStilled = false;
@@ -6349,6 +6351,18 @@ SdkWorld::Overlay SdkWorld::BuildOverlay() const {
         SDK()->ScreenToWorld(SVector2(m_ViewWidth * 0.5f + 100.f, m_ViewHeight * 0.5f), s_RightOrigin, s_RightDir)) {
         s_Out.cameraForward = { s_Dir.x, s_Dir.y, s_Dir.z };
         s_Out.cameraRight = { s_RightDir.x - s_Dir.x, s_RightDir.y - s_Dir.y, s_RightDir.z - s_Dir.z };
+    }
+
+    for (const auto& [s_Player, s_Other] : m_Others) {
+        if (!s_Other.shown)
+            continue;
+
+        Overlay::OtherTag s_Tag;
+        s_Tag.name = s_Other.name.empty() ? "Player" : s_Other.name;
+        s_Tag.head = s_Other.xf.pos + coop::Vec3 { 0.f, 0.f, 2.05f };
+        s_Tag.distance = coop::Distance(s_Local.pos, s_Other.xf.pos);
+        s_Tag.height = s_Other.xf.pos.z - s_Local.pos.z;
+        s_Out.others.push_back(std::move(s_Tag));
     }
 
     coop::Vec3 s_Partner;

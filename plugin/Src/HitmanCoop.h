@@ -23,6 +23,7 @@ class ZTemplateEntityFactory;
 #include "Updater.h"
 #include "coop/GameEvents.h"
 #include "coop/RelaySocket.h"
+#include "coop/Party.h"
 #include "coop/Session.h"
 
 class ZAchievementManagerSimple;
@@ -214,7 +215,7 @@ private:
     // Game thread state. Hooks may run on other threads, so session access is serialized.
     std::recursive_mutex m_SessionMutex;
     SdkWorld m_World;
-    std::unique_ptr<coop::Session> m_Session;
+    std::unique_ptr<coop::Party> m_Session; // a Session, or a PlayerHub when hosting more than one guest
     std::string m_GameVersion;
     std::string m_LanAddress;
     std::string m_TailscaleAddress;
@@ -407,6 +408,7 @@ private:
     int m_MaxMarks = 1;
     int m_MarkSeconds = 20;
     int m_SyncQuality = 1;    // low, normal, high
+    int m_MaxPlayersUi = 4;   // players in all when we host (2 to 4)
     float m_Colour[3] = { 0.43f, 0.78f, 1.f };
     char m_QuickBuffers[8][64] {};
     bool m_Sounds = true;
@@ -426,6 +428,7 @@ private:
     std::atomic<bool> m_TargetAssistSetting { false };
     std::atomic<bool> m_FeetSetting { false };
     std::atomic<int> m_SyncQualitySetting { 1 };
+    std::atomic<int> m_MaxPlayers { 4 };
     std::atomic<int> m_MaxMarksSetting { 1 };
     std::atomic<int> m_MarkSecondsSetting { 20 };
     std::atomic<uint32_t> m_ColourSetting { 0 };

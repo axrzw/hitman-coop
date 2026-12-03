@@ -664,6 +664,7 @@ void HitmanCoop::LoadSettings() {
     m_MaxMarks = std::clamp(static_cast<int>(GetSettingInt("marks", "per_player", 1)), 1, 3);
     m_MarkSeconds = std::clamp(static_cast<int>(GetSettingInt("marks", "seconds", 20)), 10, 120);
     m_SyncQuality = std::clamp(static_cast<int>(GetSettingInt("npcs", "sync_quality", 1)), 0, 2);
+    m_MaxPlayersUi = std::clamp(static_cast<int>(GetSettingInt("general", "max_players", 4)), 2, 4);
 
     const uint32_t s_Colour = static_cast<uint32_t>(GetSettingInt("general", "colour", 0x6EC8FF)) & 0xFFFFFF;
     m_Colour[0] = ((s_Colour >> 16) & 0xFF) / 255.f;
@@ -731,6 +732,7 @@ void HitmanCoop::ApplySettings() {
     m_TargetAssistSetting = m_TargetAssist;
     m_FeetSetting = m_Feet;
     m_SyncQualitySetting = m_SyncQuality;
+    m_MaxPlayers = m_MaxPlayersUi;
     m_MaxMarksSetting = m_MaxMarks;
     m_MarkSecondsSetting = m_MarkSeconds;
     m_ToastFilterSetting = (m_ToastKillFeed ? 1u : 0u) | (m_ToastChallenges ? 2u : 0u) | (m_ToastAlerts ? 4u : 0u) | (m_ToastChat ? 8u : 0u);
@@ -808,6 +810,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingInt("marks", "per_player", m_MaxMarks);
     SetSettingInt("marks", "seconds", m_MarkSeconds);
     SetSettingInt("npcs", "sync_quality", m_SyncQuality);
+    SetSettingInt("general", "max_players", m_MaxPlayersUi);
     SetSettingInt("general", "colour", static_cast<int64_t>(m_ColourSetting.load()));
 
     for (int i = 0; i < 8; ++i)
@@ -1444,10 +1447,12 @@ void HitmanCoop::ProcessCommands(double p_Now) {
 
         coop::SessionConfig s_Config;
         s_Config.playerName = s_Command.name.empty() ? "Agent" : s_Command.name;
-        s_Config.modVersion = c_ModVersion;
+        s_Config.modVersion = c_WireVersion;
         s_Config.gameVersion = m_GameVersion;
 
-        m_Session = std::make_unique<coop::Session>(m_World, s_Config);
+        // Hosting: up to m_MaxPlayers in all (Settings); a game of two is a plain session, as before.
+        const size_t s_Guests = s_Command.kind == Command::Kind::Host ? static_cast<size_t>(std::clamp(m_MaxPlayers.load(), 2, 4) - 1) : 1;
+        m_Session = std::make_unique<coop::Party>(m_World, s_Config, s_Guests);
         m_Relay.reset();
         m_RelayCodeShown = m_RelayFailShown = false;
         std::string s_Error;
@@ -1586,7 +1591,7 @@ void HitmanCoop::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
             m_Test.Trace(std::string("update: now ") + c_ModVersion + ", what's new: " + s_Notes.substr(0, 200));
         }
 
-        if (m_AutoUpdate)
+        if (m_AutoUpdate && c_SelfUpdate)
         {
             // The build for another game version installed: the right one (same version number,
             // other files) comes in with the next start.

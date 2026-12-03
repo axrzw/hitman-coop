@@ -5,6 +5,7 @@
 #include "FakeWorld.h"
 #include "SimNetwork.h"
 #include "TestFramework.h"
+#include "coop/Party.h"
 #include "coop/PlayerHub.h"
 #include "coop/Session.h"
 
@@ -644,4 +645,81 @@ TEST(PlayerHub_TheHostIsSeenALittleLater) {
     g.Step(78.0);
     REQUIRE(s_Samples > 100);
     std::printf("    host to guest, direct: %.0f ms behind on average, %.0f ms at worst\n", s_Sum / s_Samples * 1000.0, s_Worst * 1000.0);
+}
+
+TEST(Party_HostsThreeAndPassesTheModsTuningOn) {
+    auto s_Net = SimNetwork::Create(61);
+    FakeWorld s_HostWorld("host");
+    coop::Party s_Party(s_HostWorld, Named("Host"), 3);
+    s_Party.Host(s_Net->Open(c_PhHostEp));
+    s_HostWorld.LoadScene(c_PhMiami, 8, 0.f);
+    s_Party.OnLocalSceneLoaded();
+    CHECK(s_Party.Status().state == SessionState::Listening);
+
+    std::vector<std::unique_ptr<FakeWorld>> s_Worlds;
+    std::vector<std::unique_ptr<Session>> s_Guests;
+    double t = 0.0;
+
+    for (int i = 0; i < 3; ++i) {
+        s_Worlds.push_back(std::make_unique<FakeWorld>("g"));
+        s_Guests.push_back(std::make_unique<Session>(*s_Worlds.back(), Named(i == 0 ? "A" : i == 1 ? "B" : "C")));
+        s_Guests.back()->Join(s_Net->Open(PhGuestEp(10 + i)), c_PhHostEp, t);
+    }
+
+    for (int f = 0; f < 60 * 5; ++f) {
+        t += 1.0 / 60.0;
+        s_Net->SetTime(t);
+
+        if (f == 60)
+            for (auto& w : s_Worlds) w->LoadScene(c_PhMiami, 8, 0.f);
+        if (f == 60)
+            for (auto& g : s_Guests) g->OnLocalSceneLoaded();
+
+        s_Party.Config().npcInterval = 1.0 / 20.0; // as the mod does, every frame
+        s_Party.Tick(t, 1.f / 60.f);
+
+        for (auto& g : s_Guests) g->Tick(t, 1.f / 60.f);
+    }
+
+    CHECK(s_Party.Synced());
+    CHECK(s_Party.Players().size() == 3);
+    CHECK(s_Party.Status().state == SessionState::Connected);
+    CHECK(s_Party.MaxGuests() == 3);
+
+    for (auto& g : s_Guests) {
+        CHECK(g->Synced());
+        CHECK(g->OtherPlayers().size() == 2);
+    }
+
+    // Kick one: the others stay.
+    s_Party.KickGuest(s_Party.Players()[1].index, "bye", t);
+    for (int f = 0; f < 60; ++f) {
+        t += 1.0 / 60.0;
+        s_Net->SetTime(t);
+        s_Party.Tick(t, 1.f / 60.f);
+        for (auto& g : s_Guests) g->Tick(t, 1.f / 60.f);
+    }
+    CHECK(s_Party.Players().size() == 2);
+}
+
+TEST(Party_OfOneIsAPlainSession) {
+    auto s_Net = SimNetwork::Create(62);
+    FakeWorld s_HostWorld("host"), s_GuestWorld("guest");
+    coop::Party s_Party(s_HostWorld, Named("Host"), 1);
+    s_Party.Host(s_Net->Open(c_PhHostEp));
+    CHECK(s_Party.MaxGuests() == 1);
+    coop::Party s_Guest(s_GuestWorld, Named("Guest"));
+    double t = 0.0;
+    s_Guest.Join(s_Net->Open(PhGuestEp(20)), c_PhHostEp, t);
+
+    for (int f = 0; f < 60; ++f) {
+        t += 1.0 / 60.0;
+        s_Net->SetTime(t);
+        s_Party.Tick(t, 1.f / 60.f);
+        s_Guest.Tick(t, 1.f / 60.f);
+    }
+
+    CHECK(s_Party.Status().peerName == "Guest");
+    CHECK(s_Guest.Status().peerName == "Host");
+    CHECK(s_Guest.Players().size() == 1);
 }

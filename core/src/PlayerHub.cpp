@@ -39,6 +39,7 @@ public:
     std::string name;
     uint32_t infoVersion = 0;          // 0: nobody here; bumped when who they are or how they look changes
     std::vector<uint32_t> infoSent;    // the version each other guest has of every slot (index: slot)
+    std::string viewName;              // the name the host's game shows over this guest's stand-in
     bool toldOldMod = false;
 
     // Logging, scene and our 47: straight through.
@@ -336,6 +337,14 @@ size_t PlayerHub::Guests() const {
     return s_Count;
 }
 
+size_t PlayerHub::MainGuest() const {
+    for (size_t i = 0; i < m_Slots.size(); ++i)
+        if (m_Slots[i]->view == 0)
+            return i;
+
+    return 0;
+}
+
 bool PlayerHub::MultiGuest() const {
     return Guests() > 1;
 }
@@ -423,6 +432,14 @@ void PlayerHub::Tick(double p_Now, float p_Dt) {
 
         s_Session.Tick(p_Now, p_Dt);
 
+        // The name over an extra stand-in (the partner's comes with the session's status).
+        if (s_Slot.view > 0 && s_Session.Status().state == SessionState::Connected) {
+            if (const std::string s_Name = NameOf(static_cast<int>(i)); s_Name != s_Slot.viewName) {
+                s_Slot.viewName = s_Name;
+                m_World.SetOtherName(s_Slot.view, s_Name);
+            }
+        }
+
         // Unsynced, this guest gets everything again once back.
         if (!s_Session.Synced())
             s_Slot.needsReplay = true;
@@ -440,6 +457,7 @@ void PlayerHub::Tick(double p_Now, float p_Dt) {
             if (s_Slot.view >= 0) {
                 s_Slot.HideRemoteAvatar();
                 s_Slot.view = -1;
+                s_Slot.viewName.clear();
             }
 
             if (!s_Slot.peerAlerts.empty()) {

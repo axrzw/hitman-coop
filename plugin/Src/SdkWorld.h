@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -38,6 +40,16 @@ public:
     bool GetLocalAvatar(coop::Transform& p_Out) const override;
     bool GetLocalOutfit(coop::OutfitDesc& p_Out) const override;
     void ShowRemoteAvatar(const coop::Transform& p_Xf) override;
+    void ShowOtherAvatar(int p_Player, const coop::Transform& p_Xf) override {
+        auto& s_Other = m_Others[p_Player];
+        s_Other.xf = p_Xf;
+        s_Other.shown = true;
+    }
+    void HideOtherAvatar(int p_Player) override {
+        if (const auto s_It = m_Others.find(p_Player); s_It != m_Others.end())
+            s_It->second.shown = false;
+    }
+    void SetOtherName(int p_Player, const std::string& p_Name) override { m_Others[p_Player].name = p_Name; }
     void HideRemoteAvatar() override;
     void SetRemoteOutfit(const coop::OutfitDesc& p_Outfit) override;
     bool GetLocalPose(coop::Pose& p_Out) override;
@@ -74,6 +86,15 @@ public:
     // NPCs the session made puppets (run by the partner's game), so letting go of the partner's
     // victim leaves one of them a puppet.
     std::unordered_set<uint64_t> m_SessionPuppets;
+
+    // Games of three or four: the other players besides the partner (by the session's number).
+    // Shown as a name tag where they are; their own stand-ins come later.
+    struct OtherPlayer {
+        coop::Transform xf;
+        std::string name;
+        bool shown = false;
+    };
+    std::map<int, OtherPlayer> m_Others;
     // Alert levels we raised for the partner's alerts (see ApplyPeerAlerts): let down again once
     // their alert ends, and never told back as ours.
     std::unordered_map<uint64_t, int32_t> m_RaisedForPeer;
@@ -180,6 +201,14 @@ public:
             float distance = 0.f;
         };
         std::vector<Marker> marks;
+        // Games of three or four: the other players (not the partner), their name over their head.
+        struct OtherTag {
+            std::string name;
+            coop::Vec3 head;
+            float distance = 0.f;
+            float height = 0.f;
+        };
+        std::vector<OtherTag> others;
     };
     Overlay BuildOverlay() const;
 

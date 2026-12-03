@@ -429,6 +429,34 @@ void HitmanCoop::DrawOverlay(const SdkWorld::Overlay& p_Overlay, const coop::Ses
         }
     }
 
+    // The other players (games of three or four): their name and how far, over their head, or an
+    // arrow at the screen's edge.
+    if (m_ShowNameTag) {
+        for (const auto& s_Other : p_Overlay.others) {
+            ImVec2 s_At;
+            bool s_OnScreen = false;
+
+            if (!PlaceOnScreen(s_Other.head, p_Overlay.camera, s_At, s_OnScreen))
+                continue;
+
+            std::string s_Text = s_Other.name + "  " + Dist(s_Other.distance);
+
+            if (s_Other.height > 2.5f)
+                s_Text += "  " + Dist(s_Other.height) + " up";
+            else if (s_Other.height < -2.5f)
+                s_Text += "  " + Dist(-s_Other.height) + " down";
+
+            const ImU32 s_Colour = IM_COL32(235, 235, 235, s_Other.distance < 2.5f ? 110 : 220);
+
+            if (s_OnScreen) {
+                s_List->AddCircleFilled(ImVec2(s_At.x, s_At.y - 6.f * s_Scale), 2.f * s_Scale, s_Colour, 12);
+                TextShadowed(s_List, ImVec2(s_At.x, s_At.y - 12.f * s_Scale), s_Colour, s_Text, s_Scale * 0.8f);
+            }
+            else
+                EdgeArrow(s_List, s_At, s_Colour, s_Text, s_Scale);
+        }
+    }
+
     if (!m_ShowMarks)
         return;
 
@@ -1239,7 +1267,7 @@ void HitmanCoop::DrawHeader(const coop::SessionStatus& p_Status, bool p_InMissio
         Kit::Gap(6.f);
     }
 
-    if (p_Status.state == coop::SessionState::Connected && !p_Status.peerModVersion.empty() && p_Status.peerModVersion != c_ModVersion) {
+    if (p_Status.state == coop::SessionState::Connected && !p_Status.peerModVersion.empty() && p_Status.peerModVersion != c_WireVersion) {
         Kit::BeginCard("##HitmanCoopVersions", Kit::c_Warn);
         ImGui::TextWrapped(ICON_MD_INFO " %s has HITMAN Co-op %s, you have %s. Both of you need the same version.", p_Status.peerName.c_str(),
             p_Status.peerModVersion.c_str(), c_ModVersion);
@@ -1983,6 +2011,19 @@ void HitmanCoop::DrawSettingsTab() {
         m_Port = std::clamp(m_Port, 1024, 65535);
         static constexpr const char* c_Quality[] = { "Low (slow connections)", "Normal", "High (fast connections, LAN)" };
         ImGui::SetNextItemWidth(s_Field * 1.5f);
+        {
+            static const char* const c_Players[] = { "2 (you and one friend)", "3", "4" };
+            int s_Pick = std::clamp(m_MaxPlayersUi, 2, 4) - 2;
+
+            if (ImGui::Combo("Players when you host", &s_Pick, c_Players, 3)) {
+                m_MaxPlayersUi = s_Pick + 2;
+                s_Changed = true;
+            }
+
+            HelpMarker("How many can play in a game you host, you included. From the next time you host. "
+                "With 3 or 4, each friend needs this version of HITMAN Co-op to see the others.");
+        }
+
         s_Changed |= ImGui::Combo("NPC sync detail", &m_SyncQuality, c_Quality, 3);
         HelpMarker("How often NPCs, and how many NPCs' animations, go to your partner.");
         s_Changed |= ImGui::Checkbox("Streamer mode (hide join codes and IP addresses)", &m_Streamer);

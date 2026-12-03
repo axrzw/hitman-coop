@@ -7,6 +7,12 @@
 
 // Words and numbers the game-thread code and the UI share.
 inline constexpr const char* c_ModVersion = "0.15.0";
+// What this mod says it is to the other players: the version, and that it plays games of three or
+// four (coop::kMultiTag). Compared with theirs to warn of different versions.
+inline constexpr const char* c_WireVersion = "0.15.0+mp1";
+// This build is the multiplayer fork: the upstream updater would put a game-of-two build over it,
+// so it doesn't update itself (until updates come from the fork, signed with its own key).
+inline constexpr bool c_SelfUpdate = false;
 
 // The game version this build is for (set by plugin/CMakeLists.txt from the SDK it is built
 // against): "3.290" normally, "3.280" for the build players who can't update get (the installer

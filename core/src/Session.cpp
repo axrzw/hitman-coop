@@ -879,6 +879,7 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
                 m_World.Notify(s_Info.name + " is in the game too.");
 
             s_It.name = s_Info.name;
+            m_World.SetOtherName(s_It.view, s_Info.name);
 
             if (!s_Info.outfitRepository.empty())
                 m_World.SetOtherOutfit(s_It.view, { s_Info.outfitRepository, s_Info.outfitCharset, s_Info.outfitVariation });

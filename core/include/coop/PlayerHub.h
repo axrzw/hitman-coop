@@ -54,6 +54,8 @@ public:
     Session& At(size_t p_Guest) { return *m_Sessions[p_Guest]; }
     const Session& At(size_t p_Guest) const { return *m_Sessions[p_Guest]; }
     bool Active() const { return !m_Sessions.empty() && m_Sessions[0]->Active(); }
+    // The guest shown as the partner (the first in the game), or the first session if none is.
+    size_t MainGuest() const;
 
     class Slot;
 

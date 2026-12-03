@@ -17,6 +17,7 @@ add_library(coop_core STATIC
         src/Session.cpp
         src/SocketHub.cpp
         src/PlayerHub.cpp
+        src/Party.cpp
         src/Socket.cpp
 )
 

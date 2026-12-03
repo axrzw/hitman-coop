@@ -111,6 +111,7 @@ public:
     virtual void OnPartnerPoseArrived(uint32_t /*p_TimeMs*/, const Pose& /*p_Pose*/) {}
     virtual void ShowOtherAvatar(int /*p_Player*/, const Transform& /*p_Xf*/) {}
     virtual void HideOtherAvatar(int /*p_Player*/) {}
+    virtual void SetOtherName(int /*p_Player*/, const std::string& /*p_Name*/) {}
     virtual void SetOtherOutfit(int /*p_Player*/, const OutfitDesc& /*p_Outfit*/) {}
     virtual void SetOtherSkeleton(int /*p_Player*/, const std::vector<int16_t>& /*p_Parents*/) {}
     virtual void ShowOtherPose(int /*p_Player*/, const Pose& /*p_Pose*/) {}
