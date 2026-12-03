@@ -8,3 +8,7 @@
 *.user
 __pycache__/
 *.pyc
+
+# The update key: never in the repo (tools/make-update-key.ps1)
+.signing/
+tools/update-key.blob

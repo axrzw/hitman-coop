@@ -31,6 +31,8 @@ jobs:
         name: Mod and installer
         runs-on: windows-2022
         needs: core-tests
+        permissions:
+            contents: write   # a v* tag publishes a release and the updates branch
         steps:
             -   uses: actions/checkout@v4
 
@@ -117,3 +119,40 @@ jobs:
                     name: gametest-results
                     path: tools/gametest/results
                     if-no-files-found: ignore
+
+            # A release (push a tag v<c_ModVersion>, e.g. v0.15.0.1): the downloads, and the self-update
+            # files signed with this fork's key (Actions secret UPDATE_KEY_BLOB, see BUILDING-FORK.md).
+            -   name: Release - sign the update with the fork's key
+                if: startsWith(github.ref, 'refs/tags/v')
+                shell: pwsh
+                env:
+                    UPDATE_KEY_BLOB: ${{ secrets.UPDATE_KEY_BLOB }}
+                run: |
+                    $v = [regex]::Match((Get-Content plugin/Src/CoopText.h -Raw), 'c_ModVersion = "([^"]+)"').Groups[1].Value
+                    if ("v$v" -ne "${{ github.ref_name }}") { throw "the tag ${{ github.ref_name }} isn't v$v (c_ModVersion)" }
+                    if (-not $env:UPDATE_KEY_BLOB) { throw "no UPDATE_KEY_BLOB secret: see BUILDING-FORK.md" }
+                    New-Item -ItemType Directory -Force .signing | Out-Null
+                    [IO.File]::WriteAllBytes(".signing/update-key.blob", [Convert]::FromBase64String($env:UPDATE_KEY_BLOB))
+                    Remove-Item -Recurse -Force _dist
+                    ./tools/package.ps1
+                    & powershell -NoProfile -File tools/update-key.ps1 -Verify "_dist/update-$v/update.txt"
+                    $ok = $LASTEXITCODE -eq 0
+                    Remove-Item -Force .signing/update-key.blob
+                    if (-not $ok) { throw "update.txt doesn't verify" }
+                    "RELEASE_VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+
+            -   name: Release - publish
+                if: startsWith(github.ref, 'refs/tags/v')
+                shell: bash
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: |
+                    v=$RELEASE_VERSION
+                    gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt \
+                        _dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt _dist/update-$v/update*.txt _dist/update-$v/update*.txt.sig
+                    # The updates branch: what the mod reads first (update.txt, its .sig, the files it names).
+                    git config user.name "github-actions[bot]"
+                    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                    rm -rf ../updates && cp -r "_dist/update-$v" ../updates && cd ../updates
+                    git init -q -b updates && git add -A && git commit -qm "updates: $v"
+                    git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" updates

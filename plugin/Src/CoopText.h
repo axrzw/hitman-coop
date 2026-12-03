@@ -10,8 +10,10 @@ inline constexpr const char* c_ModVersion = "0.15.0";
 // What this mod says it is to the other players: the version, and that it plays games of three or
 // four (coop::kMultiTag). Compared with theirs to warn of different versions.
 inline constexpr const char* c_WireVersion = "0.15.0+mp1";
-// This build is the multiplayer fork: the upstream updater would put a game-of-two build over it,
-// so it doesn't update itself (until updates come from the fork, signed with its own key).
+// Updates come from this fork (axrzw/hitman-coop: its updates branch, then its latest release),
+// signed with its own key (UpdateKey.h). Off until that key is in UpdateKey.h and the repo's
+// Actions secret UPDATE_KEY_BLOB (see BUILDING-FORK.md): with the author's key still there,
+// no update from the fork would verify.
 inline constexpr bool c_SelfUpdate = false;
 
 // The game version this build is for (set by plugin/CMakeLists.txt from the SDK it is built

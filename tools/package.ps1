@@ -15,7 +15,7 @@ param(
     # Leaves the 3.280 build out (a quick build of the current one only).
     [switch]$No3280,
     # Where the mod's updater downloads this version's files from (see plugin/Src/Updater.h).
-    [string]$UpdateBase = "https://raw.githubusercontent.com/JordanRodrigues021/hitman-coop/updates/",
+    [string]$UpdateBase = "https://raw.githubusercontent.com/axrzw/hitman-coop/updates/",
     # Code signing (see BUILDING.md, "Signing"): what antivirus and SmartScreen trust. Either a
     # certificate file (HITMANCOOP_SIGN_PFX, its password in HITMANCOOP_SIGN_PASSWORD), or Azure
     # Trusted Signing (HITMANCOOP_SIGN_DLIB = the Azure.CodeSigning.Dlib.dll path,
@@ -83,7 +83,7 @@ if ($RequireSigning -and (-not $SignMode -or -not $SignTool)) { throw "-RequireS
 function Sign-File([string]$Path) {
     if (-not $SignMode -or -not $SignTool) { return }
     $Stamp = if ($SignMode -eq "azure") { "http://timestamp.acs.microsoft.com" } else { "http://timestamp.digicert.com" }
-    $Common = @("sign", "/fd", "SHA256", "/tr", $Stamp, "/td", "SHA256", "/d", "HITMAN Co-op", "/du", "https://github.com/JordanRodrigues021/hitman-coop")
+    $Common = @("sign", "/fd", "SHA256", "/tr", $Stamp, "/td", "SHA256", "/d", "HITMAN Co-op", "/du", "https://github.com/axrzw/hitman-coop")
     if ($SignMode -eq "azure") { $SignArgs = $Common + @("/dlib", $env:HITMANCOOP_SIGN_DLIB, "/dmdf", $env:HITMANCOOP_SIGN_METADATA, $Path) }
     else { $SignArgs = $Common + @("/f", $env:HITMANCOOP_SIGN_PFX, "/p", $env:HITMANCOOP_SIGN_PASSWORD, $Path) }
     & $SignTool.FullName @SignArgs | Out-Null
