@@ -1,5 +1,7 @@
 #include "coop/SocketHub.h"
 
+#include "coop/Connection.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -8,6 +10,10 @@ namespace coop {
 namespace {
 
 constexpr size_t c_MaxQueued = 4096; // datagrams per port between two ticks, at most
+// A guest who left (or was dropped): packets of theirs that don't start a new connection go back
+// to the session they left this long, which knows them (it tells a guest it dropped to join
+// again). Elsewhere they would hold a free place for nothing.
+constexpr double c_LeftMemory = 120.0;
 
 struct Datagram {
     Endpoint from;
@@ -26,6 +32,23 @@ struct SocketHub::State {
 
     std::unique_ptr<IDatagramSocket> socket;
     std::vector<Port> ports;
+    struct Left {
+        Endpoint endpoint;
+        size_t port = 0;
+        double at = 0.0;
+    };
+    std::vector<Left> left;
+    double now = 0.0;
+
+    int PortLeft(const Endpoint& p_From) {
+        std::erase_if(left, [&](const Left& e) { return now - e.at > c_LeftMemory; });
+
+        for (const auto& s_Left : left)
+            if (s_Left.endpoint == p_From)
+                return static_cast<int>(s_Left.port);
+
+        return -1;
+    }
 
     int PortOf(const Endpoint& p_From) const {
         for (size_t i = 0; i < ports.size(); ++i)
@@ -35,10 +58,17 @@ struct SocketHub::State {
         return -1;
     }
 
-    size_t PortForNewcomer() const {
+    int FreePort() const {
         for (size_t i = 0; i < ports.size(); ++i)
             if (ports[i].peers.empty())
-                return i;
+                return static_cast<int>(i);
+
+        return -1;
+    }
+
+    size_t PortForNewcomer() const {
+        if (const int s_Free = FreePort(); s_Free >= 0)
+            return static_cast<size_t>(s_Free);
 
         size_t s_Best = 0;
 
@@ -110,6 +140,7 @@ void SocketHub::Pump(double p_Now) {
 
     uint8_t s_Buffer[2048];
     Endpoint s_From;
+    m_State->now = p_Now;
 
     for (int s_Guard = 0; s_Guard < 4096; ++s_Guard) {
         const int s_Size = m_State->socket->RecvFrom(s_From, s_Buffer, sizeof(s_Buffer));
@@ -118,6 +149,18 @@ void SocketHub::Pump(double p_Now) {
             break;
 
         int s_Port = m_State->PortOf(s_From);
+        const bool s_Join = Connection::IsJoinPacket(s_Buffer, static_cast<size_t>(s_Size));
+
+        if (m_State->ports.size() > 1) {
+            // Someone turned away while the game was full, joining again now there is room: the free place.
+            if (s_Port >= 0 && s_Join && m_State->ports[s_Port].peers.front() != s_From && m_State->FreePort() >= 0) {
+                std::erase(m_State->ports[s_Port].peers, s_From);
+                s_Port = -1;
+            }
+
+            if (s_Port < 0 && !s_Join)
+                s_Port = m_State->PortLeft(s_From); // queued there, the session decides (not bound to it)
+        }
 
         if (s_Port < 0) {
             s_Port = static_cast<int>(m_State->PortForNewcomer());
@@ -134,6 +177,11 @@ void SocketHub::Pump(double p_Now) {
 
 void SocketHub::Release(size_t p_Index) {
     if (p_Index < m_State->ports.size()) {
+        for (const auto& s_Peer : m_State->ports[p_Index].peers) {
+            std::erase_if(m_State->left, [&](const auto& e) { return e.endpoint == s_Peer; });
+            m_State->left.push_back({ s_Peer, p_Index, m_State->now });
+        }
+
         m_State->ports[p_Index].peers.clear();
         m_State->ports[p_Index].lastHeard = -1.0;
     }

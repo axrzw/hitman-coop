@@ -1,0 +1,464 @@
+#include <cmath>
+#include <memory>
+#include <vector>
+
+#include "FakeWorld.h"
+#include "SimNetwork.h"
+#include "TestFramework.h"
+#include "coop/PlayerHub.h"
+#include "coop/Session.h"
+
+using namespace coop;
+
+namespace {
+
+const SceneDesc c_PhMiami { "assembly:/_pro/scenes/missions/miami/scene_flamingo.entity",
+    { "assembly:/_pro/scenes/missions/miami/mission_flamingo.brick" }, "flamingo" };
+const Endpoint c_PhHostEp { 0x0A000001, kDefaultPort };
+
+Endpoint PhGuestEp(int i) {
+    return { 0x0A000020u + static_cast<uint32_t>(i), static_cast<uint16_t>(51000 + i) };
+}
+
+SessionConfig Named(const char* p_Name) {
+    SessionConfig c;
+    c.playerName = p_Name;
+    return c;
+}
+
+// A host running a PlayerHub over one game (hostWorld), and guests.
+struct Group {
+    Group(uint32_t p_Seed, size_t p_MaxGuests) :
+        net(SimNetwork::Create(p_Seed)), hostWorld("host"), hub(hostWorld, Named("Host"), p_MaxGuests) {
+        hub.Host(net->Open(c_PhHostEp));
+    }
+
+    Session& AddGuest(const char* p_Name) {
+        const int s_Index = static_cast<int>(guests.size());
+        worlds.push_back(std::make_unique<FakeWorld>(p_Name));
+        guests.push_back(std::make_unique<Session>(*worlds.back(), Named(p_Name)));
+        guests.back()->Join(net->Open(PhGuestEp(s_Index)), c_PhHostEp, t);
+        return *guests.back();
+    }
+
+    void HostLoads(int npcs) {
+        hostWorld.LoadScene(c_PhMiami, npcs, 0.f);
+        hub.OnLocalSceneLoaded();
+    }
+
+    void GuestLoads(size_t i, int npcs, float phase = 0.f) {
+        worlds[i]->LoadScene(c_PhMiami, npcs, phase);
+        guests[i]->OnLocalSceneLoaded();
+    }
+
+    void Step(double p_Seconds) {
+        const double s_End = t + p_Seconds;
+
+        while (t < s_End) {
+            t += dt;
+            net->SetTime(t);
+            hostWorld.StepNpcs(static_cast<float>(dt));
+
+            for (auto& w : worlds) w->StepNpcs(static_cast<float>(dt));
+            if (onStep) onStep(t);
+
+            hub.Tick(t, static_cast<float>(dt));
+
+            for (auto& g : guests) if (g) g->Tick(t, static_cast<float>(dt));
+        }
+    }
+
+    bool AllSynced() const {
+        for (const auto& g : guests)
+            if (g && !g->Synced()) return false;
+
+        return true;
+    }
+
+    // Guests whose game runs this NPC (alive there and not a puppet of the host's stream).
+    int RunnersOf(uint64_t p_Id) const {
+        int s_Count = 0;
+
+        for (const auto& w : worlds)
+            s_Count += w->npcs.count(p_Id) && !w->puppets.count(p_Id) ? 1 : 0;
+
+        return s_Count;
+    }
+
+    std::shared_ptr<SimNetwork> net;
+    FakeWorld hostWorld;
+    PlayerHub hub;
+    std::vector<std::unique_ptr<FakeWorld>> worlds;
+    std::vector<std::unique_ptr<Session>> guests;
+    double t = 0.0;
+    double dt = 1.0 / 60.0;
+    std::function<void(double)> onStep;
+};
+
+float Dist(const Vec3& a, const Vec3& b) {
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+} // namespace
+
+// A hub of one is a plain game of two: the same packets, byte for byte, and the same game.
+TEST(PlayerHub_OneGuestIsAGameOfTwo) {
+    auto s_Run = [](bool p_Hub, uint64_t& p_HostBytes, uint64_t& p_GuestBytes, std::vector<Vec3>& p_GuestNpcs, size_t& p_Owned) {
+        auto s_Net = SimNetwork::Create(77);
+        FakeWorld s_HostWorld("host"), s_GuestWorld("guest");
+        std::unique_ptr<PlayerHub> s_Hub;
+        std::unique_ptr<Session> s_Host;
+
+        if (p_Hub) {
+            s_Hub = std::make_unique<PlayerHub>(s_HostWorld, Named("Host"), 1);
+            s_Hub->Host(s_Net->Open(c_PhHostEp));
+        }
+        else {
+            s_Host = std::make_unique<Session>(s_HostWorld, Named("Host"));
+            s_Host->Host(s_Net->Open(c_PhHostEp));
+        }
+
+        Session& s_HostSession = p_Hub ? s_Hub->At(0) : *s_Host;
+        Session s_Guest(s_GuestWorld, Named("Guest"));
+        s_HostWorld.LoadScene(c_PhMiami, 15, 0.f);
+        p_Hub ? s_Hub->OnLocalSceneLoaded() : s_Host->OnLocalSceneLoaded();
+        s_HostWorld.player.pos = { -100.f, 0.f, -100.f };
+        double t = 0.0;
+        s_Guest.Join(s_Net->Open(PhGuestEp(0)), c_PhHostEp, t);
+
+        for (int i = 0; i < 60 * 20; ++i) {
+            t += 1.0 / 60.0;
+            s_Net->SetTime(t);
+
+            if (i == 60) {
+                s_GuestWorld.LoadScene(c_PhMiami, 15, 0.5f);
+                s_Guest.OnLocalSceneLoaded();
+            }
+
+            // The guest walks through the NPCs; the host kills one at 10 s.
+            s_GuestWorld.player.pos = { static_cast<float>(i) * 0.12f, 0.f, 40.f };
+
+            if (i == 600) s_HostWorld.KillNpc(0x1003);
+
+            s_HostWorld.StepNpcs(1.f / 60.f);
+            s_GuestWorld.StepNpcs(1.f / 60.f);
+            p_Hub ? s_Hub->Tick(t, 1.f / 60.f) : s_Host->Tick(t, 1.f / 60.f);
+            s_Guest.Tick(t, 1.f / 60.f);
+        }
+
+        p_HostBytes = s_HostSession.Status().stats.bytesSent;
+        p_GuestBytes = s_Guest.Status().stats.bytesSent;
+        p_Owned = s_HostSession.Status().npcsOwnedByClient;
+        p_GuestNpcs.clear();
+
+        for (const auto& [s_Id, s_Npc] : s_GuestWorld.npcs)
+            p_GuestNpcs.push_back(s_Npc.xf.pos);
+    };
+
+    uint64_t s_HostA = 0, s_GuestA = 0, s_HostB = 0, s_GuestB = 0;
+    std::vector<Vec3> s_NpcsA, s_NpcsB;
+    size_t s_OwnedA = 0, s_OwnedB = 0;
+    s_Run(false, s_HostA, s_GuestA, s_NpcsA, s_OwnedA);
+    s_Run(true, s_HostB, s_GuestB, s_NpcsB, s_OwnedB);
+
+    CHECK_MSG(s_HostA == s_HostB, "host sent %llu vs %llu bytes", (unsigned long long)s_HostA, (unsigned long long)s_HostB);
+    CHECK_MSG(s_GuestA == s_GuestB, "guest sent %llu vs %llu bytes", (unsigned long long)s_GuestA, (unsigned long long)s_GuestB);
+    CHECK(s_OwnedA == s_OwnedB);
+    CHECK(s_OwnedA > 0); // the guest did run some NPCs: the handover was exercised
+    REQUIRE(s_NpcsA.size() == s_NpcsB.size());
+
+    for (size_t i = 0; i < s_NpcsA.size(); ++i)
+        CHECK(Dist(s_NpcsA[i], s_NpcsB[i]) < 1e-4f);
+}
+
+TEST(PlayerHub_ThreeGuestsAllPlay) {
+    Group g(41, 3);
+    g.HostLoads(10);
+    g.AddGuest("A");
+    g.AddGuest("B");
+    g.AddGuest("C");
+    g.Step(1.0);
+
+    for (size_t i = 0; i < 3; ++i)
+        g.GuestLoads(i, 10, 0.3f * static_cast<float>(i + 1));
+
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+    CHECK(g.hub.Guests() == 3);
+
+    // The host sees all three: one as the partner's stand-in, two as the others'.
+    CHECK(g.hostWorld.remoteShown);
+    CHECK(g.hostWorld.others.size() == 2);
+
+    // Every guest's NPCs follow the host's.
+    for (size_t i = 0; i < 3; ++i)
+        for (const auto& [s_Id, s_Npc] : g.hostWorld.npcs)
+            CHECK_MSG(Dist(g.worlds[i]->npcs[s_Id].xf.pos, s_Npc.xf.pos) < 1.5f, "guest %zu npc %llx", i, (unsigned long long)s_Id);
+}
+
+// Two guests at the same NPCs, far from the host: one game runs each NPC, never two, and the
+// other guest sees it move as that game has it.
+TEST(PlayerHub_OneGameRunsEachNpc) {
+    Group g(42, 2);
+    g.HostLoads(10);
+    g.hostWorld.player.pos = { -300.f, 0.f, -300.f };
+    g.AddGuest("A");
+    g.AddGuest("B");
+    g.Step(1.0);
+    g.GuestLoads(0, 10, 1.0f);
+    g.GuestLoads(1, 10, 2.0f);
+    g.worlds[0]->player.pos = { 80.f, 0.f, 40.f };   // NPC 0x1007's circle
+    g.worlds[1]->player.pos = { 84.f, 0.f, 42.f };
+
+    int s_Doubles = 0;
+    g.onStep = [&](double) {
+        for (const auto& [s_Id, s_Npc] : g.hostWorld.npcs)
+            s_Doubles += g.RunnersOf(s_Id) > 1 && g.t > 4.0 ? 1 : 0;
+    };
+    g.Step(20.0);
+    REQUIRE(g.AllSynced());
+
+    CHECK_MSG(s_Doubles == 0, "%d NPC-frames run by two guests", s_Doubles);
+    CHECK(g.RunnersOf(0x1007) == 1);
+    CHECK(g.hostWorld.puppets.count(0x1007));
+
+    // Whoever runs it, the other guest and the host have it where that game has it.
+    const FakeWorld& s_Runner = !g.worlds[0]->puppets.count(0x1007) ? *g.worlds[0] : *g.worlds[1];
+    const FakeWorld& s_Other = &s_Runner == g.worlds[0].get() ? *g.worlds[1] : *g.worlds[0];
+    CHECK_MSG(Dist(s_Runner.npcs.at(0x1007).xf.pos, s_Other.npcs.at(0x1007).xf.pos) < 2.5f, "%.2f m",
+        Dist(s_Runner.npcs.at(0x1007).xf.pos, s_Other.npcs.at(0x1007).xf.pos));
+}
+
+TEST(PlayerHub_AKillReachesEveryone) {
+    Group g(43, 3);
+    g.HostLoads(10);
+    for (const char* n : { "A", "B", "C" }) g.AddGuest(n);
+    g.Step(1.0);
+    for (size_t i = 0; i < 3; ++i) g.GuestLoads(i, 10);
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+
+    // Guest A kills an NPC the host runs.
+    g.worlds[0]->KillNpc(0x1002);
+    g.Step(3.0);
+
+    CHECK(!g.hostWorld.npcs[0x1002].Alive());
+    CHECK(!g.worlds[1]->npcs[0x1002].Alive());
+    CHECK(!g.worlds[2]->npcs[0x1002].Alive());
+
+    // And a knock-out by B.
+    g.worlds[1]->KnockOutNpc(0x1004);
+    g.Step(3.0);
+    CHECK(g.hostWorld.knockOuts[0x1004] >= 1);
+    CHECK(g.worlds[0]->knockOuts[0x1004] >= 1);
+    CHECK(g.worlds[2]->knockOuts[0x1004] >= 1);
+}
+
+TEST(PlayerHub_ChatAlertsPauseAndItemsReachEveryone) {
+    Group g(44, 3);
+    g.HostLoads(10);
+    for (const char* n : { "A", "B", "C" }) g.AddGuest(n);
+    g.Step(1.0);
+    for (size_t i = 0; i < 3; ++i) g.GuestLoads(i, 10);
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+
+    g.guests[0]->SendChat("hello");
+    g.worlds[0]->alerts = { { 0x1001, 4 } };
+    g.worlds[0]->itemChanges.push_back({ 0xBEEF, ItemFlag_Taken, {} });
+    g.Step(1.0);
+
+    auto s_Said = [](const FakeWorld& w, const std::string& p) {
+        return std::any_of(w.chat.begin(), w.chat.end(), [&](const std::string& l) { return l.find(p) != std::string::npos; });
+    };
+    CHECK(s_Said(g.hostWorld, "A: hello"));
+    CHECK(s_Said(*g.worlds[1], "A: hello"));
+    CHECK(s_Said(*g.worlds[2], "A: hello"));
+    CHECK(!s_Said(*g.worlds[0], "hello")); // not echoed back
+
+    auto s_Alerted = [](const FakeWorld& w) {
+        return std::any_of(w.peerAlerts.begin(), w.peerAlerts.end(), [](const NpcAlert& a) { return a.id == 0x1001 && a.tension == 4; });
+    };
+    CHECK(s_Alerted(g.hostWorld));
+    CHECK(s_Alerted(*g.worlds[1]));
+    CHECK(s_Alerted(*g.worlds[2]));
+
+    auto s_Took = [](const FakeWorld& w) {
+        return std::any_of(w.peerItems.begin(), w.peerItems.end(), [](const ItemChange& c) { return c.id == 0xBEEF && c.Taken(); });
+    };
+    CHECK(s_Took(g.hostWorld));
+    CHECK(s_Took(*g.worlds[1]));
+    CHECK(s_Took(*g.worlds[2]));
+    CHECK(!s_Took(*g.worlds[0]));
+
+    // A pauses: everyone is held.
+    g.worlds[0]->paused = true;
+    g.Step(1.0);
+    CHECK(g.hostWorld.heldPaused);
+    CHECK(g.worlds[1]->heldPaused);
+    CHECK(g.worlds[2]->heldPaused);
+    g.worlds[0]->paused = false;
+    g.Step(1.0);
+    CHECK(!g.hostWorld.heldPaused);
+    CHECK(!g.worlds[1]->heldPaused);
+}
+
+TEST(PlayerHub_ALateGuestGetsWhatHappened) {
+    Group g(45, 3);
+    g.HostLoads(10);
+    g.AddGuest("A");
+    g.Step(1.0);
+    g.GuestLoads(0, 10);
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+
+    g.worlds[0]->itemChanges.push_back({ 0xD00D, ItemFlag_Taken, {} });
+    g.hostWorld.itemChanges.push_back({ 0xF00D, ItemFlag_Taken, {} });
+    g.Step(1.0);
+
+    g.AddGuest("B");
+    g.Step(1.0);
+    g.GuestLoads(1, 10);
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+
+    auto s_Took = [](const FakeWorld& w, uint64_t id) {
+        return std::any_of(w.peerItems.begin(), w.peerItems.end(), [&](const ItemChange& c) { return c.id == id && c.Taken(); });
+    };
+    CHECK(s_Took(*g.worlds[1], 0xD00D));
+    CHECK(s_Took(*g.worlds[1], 0xF00D));
+}
+
+TEST(PlayerHub_ALeavingGuestLeavesTheOthersPlaying) {
+    Group g(46, 3);
+    g.HostLoads(10);
+    for (const char* n : { "A", "B", "C" }) g.AddGuest(n);
+    g.Step(1.0);
+    for (size_t i = 0; i < 3; ++i) g.GuestLoads(i, 10);
+    g.Step(3.0);
+    REQUIRE(g.AllSynced());
+
+    g.guests[1]->Leave("bye", g.t);
+    g.Step(2.0);
+
+    CHECK(g.hub.Guests() == 2);
+    CHECK(g.guests[0]->Synced());
+    CHECK(g.guests[2]->Synced());
+
+    // A new one takes the free place.
+    g.guests[1].reset();
+    Session& s_D = g.AddGuest("D");
+    g.Step(1.0);
+    g.GuestLoads(3, 10);
+    g.Step(3.0);
+    CHECK_MSG(s_D.Synced(), "D: %s / %s", SessionStateName(s_D.Status().state), s_D.Status().message.c_str());
+    CHECK(g.hub.Guests() == 3);
+}
+
+// Three guests on a bad link (60-140 ms, 5% loss) walking through the NPCs for a minute: still one
+// game per NPC, everyone in sync, and a guest cut off for 15 s is told, while the others play on.
+TEST(PlayerHub_ThreeGuestsOnABadLink) {
+    Group g(47, 3);
+    g.net->config.minLatency = 0.06;
+    g.net->config.maxLatency = 0.14;
+    g.net->config.loss = 0.05;
+    g.HostLoads(15);
+    g.hostWorld.player.pos = { 0.f, 0.f, 0.f };
+    for (const char* n : { "A", "B", "C" }) g.AddGuest(n);
+    g.Step(2.0);
+    for (size_t i = 0; i < 3; ++i) g.GuestLoads(i, 15, 0.7f * static_cast<float>(i + 1));
+
+    int s_Doubles = 0;
+    g.onStep = [&](double t) {
+        // A and B walk the same way through the NPCs, C the other way.
+        const float s_X = static_cast<float>(std::fmod(t * 2.0, 200.0));
+        g.worlds[0]->player.pos = { s_X, 0.f, 40.f };
+        g.worlds[1]->player.pos = { s_X + 3.f, 0.f, 42.f };
+        g.worlds[2]->player.pos = { 200.f - s_X, 0.f, 80.f };
+
+        if (t > 6.0)
+            for (const auto& [s_Id, s_Npc] : g.hostWorld.npcs)
+                s_Doubles += g.RunnersOf(s_Id) > 1 ? 1 : 0;
+    };
+    g.Step(60.0);
+    REQUIRE(g.AllSynced());
+    CHECK_MSG(s_Doubles == 0, "%d NPC-frames run by two guests", s_Doubles);
+
+    size_t s_Owned = 0;
+    for (size_t i = 0; i < 3; ++i) s_Owned += g.hub.At(i).Status().npcsOwnedByClient;
+    CHECK(s_Owned > 0);
+
+    // Every guest has every NPC about where the game that runs it has it.
+    for (const auto& [s_Id, s_Npc] : g.hostWorld.npcs) {
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = i + 1; j < 3; ++j) {
+                const float d = Dist(g.worlds[i]->npcs[s_Id].xf.pos, g.worlds[j]->npcs[s_Id].xf.pos);
+                CHECK_MSG(d < 3.f, "npc %llx: guests %zu and %zu %.2f m apart", (unsigned long long)s_Id, i, j, d);
+            }
+        }
+    }
+
+    // C's link goes down for 15 s: C is told, A and B play on.
+    g.net->config.loss = 0.0;
+    bool s_Cut = true;
+    g.onStep = [&](double) {};
+    auto s_Socket = std::move(g.guests[2]);
+    const double s_CutAt = g.t;
+    while (g.t < s_CutAt + 15.0) {
+        g.t += g.dt;
+        g.net->SetTime(g.t);
+        g.hostWorld.StepNpcs(static_cast<float>(g.dt));
+        for (auto& w : g.worlds) w->StepNpcs(static_cast<float>(g.dt));
+        g.hub.Tick(g.t, static_cast<float>(g.dt));
+        g.guests[0]->Tick(g.t, static_cast<float>(g.dt));
+        g.guests[1]->Tick(g.t, static_cast<float>(g.dt));
+        if (!s_Cut) s_Socket->Tick(g.t, static_cast<float>(g.dt));
+    }
+    CHECK(g.guests[0]->Synced());
+    CHECK(g.guests[1]->Synced());
+    CHECK(g.hub.Guests() == 2);
+    // Back after the cut: C's game finds the host gone, and C joins again.
+    g.guests[2] = std::move(s_Socket);
+    g.Step(12.0);
+    CHECK_MSG(g.guests[2]->Status().lostConnection, "%s", g.guests[2]->Status().message.c_str());
+
+    g.worlds[2] = std::make_unique<FakeWorld>("C2");
+    g.guests[2] = std::make_unique<Session>(*g.worlds[2], Named("C"));
+    g.guests[2]->Join(g.net->Open(PhGuestEp(7)), c_PhHostEp, g.t);
+    g.Step(1.0);
+    g.GuestLoads(2, 15);
+    g.Step(3.0);
+    CHECK(g.AllSynced());
+    CHECK(g.hub.Guests() == 3);
+}
+
+// A game of two: the guest's game stalls 15 s (the host drops it), then runs again. It used to
+// stay "connected" to a host that no longer played with it; now it reconnects by itself.
+TEST(Session_StalledGuestFindsItWasDropped) {
+    auto s_Net = SimNetwork::Create(5);
+    FakeWorld s_HostWorld("host"), s_GuestWorld("guest");
+    Session s_Host(s_HostWorld, Named("Host")), s_Guest(s_GuestWorld, Named("Guest"));
+    s_Host.Host(s_Net->Open(c_PhHostEp));
+    s_HostWorld.LoadScene(c_PhMiami, 5, 0.f);
+    s_Host.OnLocalSceneLoaded();
+    double t = 0.0;
+    s_Guest.Join(s_Net->Open(PhGuestEp(0)), c_PhHostEp, t);
+    auto s_Run = [&](double secs, bool guest) {
+        for (double e = t + secs; t < e;) {
+            t += 1.0 / 60.0;
+            s_Net->SetTime(t);
+            s_Host.Tick(t, 1.f / 60.f);
+            if (guest) s_Guest.Tick(t, 1.f / 60.f);
+        }
+    };
+    s_Run(1.0, true);
+    s_GuestWorld.LoadScene(c_PhMiami, 5, 0.f);
+    s_Guest.OnLocalSceneLoaded();
+    s_Run(3.0, true);
+    REQUIRE(s_Guest.Synced());
+    s_Run(15.0, false);
+    s_Run(15.0, true);
+    CHECK_MSG(s_Guest.Status().lostConnection, "guest: %s, %s", SessionStateName(s_Guest.Status().state), s_Guest.Status().message.c_str());
+    CHECK(!s_Guest.Synced());
+    CHECK(s_Host.Status().state == SessionState::Listening);
+}

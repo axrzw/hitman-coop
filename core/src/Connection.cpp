@@ -185,6 +185,34 @@ bool Connection::IsPacket(const uint8_t* p_Data, size_t p_Size) {
         p_Data[1] == (kPacketMagic >> 8);
 }
 
+bool Connection::IsJoinPacket(const uint8_t* p_Data, size_t p_Size) {
+    if (!IsPacket(p_Data, p_Size))
+        return false;
+
+    ByteReader s_Reader(p_Data, p_Size);
+    uint16_t s_Magic, s_Seq, s_Ack, s_Id = 0, s_Len;
+    uint32_t s_AckBits;
+    uint8_t s_Count, s_Type, s_Flags;
+
+    if (!s_Reader.U16(s_Magic) || !s_Reader.U16(s_Seq) || !s_Reader.U16(s_Ack) || !s_Reader.U32(s_AckBits) || !s_Reader.U8(s_Count))
+        return false;
+
+    for (uint8_t i = 0; i < s_Count; ++i) {
+        if (!s_Reader.U8(s_Type) || !s_Reader.U8(s_Flags))
+            return false;
+
+        const bool s_Reliable = (s_Flags & c_FlagReliable) != 0;
+
+        if ((s_Reliable && !s_Reader.U16(s_Id)) || !s_Reader.U16(s_Len) || !s_Reader.Skip(s_Len))
+            return false;
+
+        if (s_Reliable && s_Id == 0 && s_Type == static_cast<uint8_t>(MsgType::Hello))
+            return true;
+    }
+
+    return false;
+}
+
 bool Connection::Receive(const uint8_t* p_Data, size_t p_Size, double p_Now) {
     if (!IsPacket(p_Data, p_Size)) {
         ++m_Stats.packetsMalformed;

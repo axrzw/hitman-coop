@@ -174,3 +174,27 @@ TEST(SocketHub_ALeavingGuestFreesTheirPlace) {
     CHECK(s_New.Status().state == SessionState::Connected);
     CHECK(p.guests[1]->Status().state == SessionState::Connected);
 }
+
+TEST(SocketHub_TurnedAwayThenJoinsWhenThereIsRoom) {
+    Party p(35, 2);
+    p.HostLoads(5);
+    p.AddGuest("A");
+    p.AddGuest("B");
+    p.Step(1.0);
+    p.AddGuest("Late");
+    p.Step(1.5);
+    REQUIRE(p.guests[2]->Status().state == SessionState::Failed);
+
+    p.guests[0]->Leave("bye", p.t);
+    p.Step(1.0);
+
+    // Late tries again from the same address.
+    p.guestWorlds[2] = std::make_unique<FakeWorld>("Late");
+    SessionConfig c;
+    c.playerName = "Late";
+    p.guests[2] = std::make_unique<Session>(*p.guestWorlds[2], c);
+    p.guests[2]->Join(p.net->Open(GuestEp(2)), c_HubHostEp, p.t);
+    p.Step(1.0);
+    CHECK_MSG(p.guests[2]->Status().state == SessionState::Connected, "%s", p.guests[2]->Status().message.c_str());
+    CHECK(p.guests[1]->Status().state == SessionState::Connected);
+}

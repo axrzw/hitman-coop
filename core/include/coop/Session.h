@@ -99,6 +99,20 @@ public:
     // (p_Kind: MarkKind_*, MarkKind_Remove when they took it back).
     virtual void OnPeerChat(const std::string& /*p_Text*/, bool /*p_Quick*/) {}
     virtual void OnPeerMark(uint64_t /*p_Id*/, const Vec3& /*p_Pos*/, uint8_t /*p_Kind*/) {}
+
+    // Games of three or four (see PlayerHub). A game of two never needs these: the defaults keep it as it was.
+    // Host: may this session's guest run the NPC? No while another guest's game runs it.
+    virtual bool PartnerMayRun(uint64_t /*p_Id*/) const { return true; }
+    // Host: who runs which NPC changed (p_Reset: everything is the host's again).
+    virtual void OnNpcOwners(const std::vector<NpcOwnership>& /*p_Changes*/, bool /*p_Reset*/) {}
+    // The other players' stand-ins (p_Player 1, 2, ...; the partner's is the remote avatar above).
+    virtual void ShowOtherAvatar(int /*p_Player*/, const Transform& /*p_Xf*/) {}
+    virtual void HideOtherAvatar(int /*p_Player*/) {}
+    virtual void SetOtherOutfit(int /*p_Player*/, const OutfitDesc& /*p_Outfit*/) {}
+    virtual void SetOtherSkeleton(int /*p_Player*/, const std::vector<int16_t>& /*p_Parents*/) {}
+    virtual void ShowOtherPose(int /*p_Player*/, const Pose& /*p_Pose*/) {}
+    virtual void ShowOtherVictim(int /*p_Player*/, uint64_t /*p_Id*/, const Transform& /*p_Xf*/, const Pose& /*p_Pose*/, uint8_t /*p_Flags*/) {}
+    virtual void ReleaseOtherVictim(int /*p_Player*/) {}
 };
 
 struct SessionConfig {
@@ -173,6 +187,9 @@ struct SessionConfig {
 
     // Different game builds can still play together; NPCs whose ids differ simply don't sync.
     bool allowGameVersionMismatch = true;
+
+    // What a host with no room left tells a newcomer.
+    std::string fullMessage = "This session already has two players.";
 
     NpcCorrectionPolicy npcPolicy;
 };
@@ -296,6 +313,16 @@ private:
     void HandleMessage(const Message& p_Msg, double p_Now);
     void HandleHello(const MsgHello& p_Hello, double p_Now);
     void RejectStranger(const Endpoint& p_From, const std::string& p_Reason);
+    // Host: the client we last dropped, still sending as if nothing happened (its game stalled past
+    // the timeout, say): it is told to join again (see c_DroppedReason).
+    struct DroppedPeer {
+        Endpoint endpoint;
+        uint16_t nextSeq = 0;
+        double at = -1000.0;
+        double toldAt = -1000.0;
+        bool valid = false;
+    } m_Dropped;
+    bool TellDropped(const Endpoint& p_From, const uint8_t* p_Data, size_t p_Size, double p_Now);
 
     void UpdateScene();
     void UpdateAvatar(double p_Now);

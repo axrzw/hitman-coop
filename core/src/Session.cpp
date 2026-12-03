@@ -22,6 +22,11 @@ static constexpr double c_HandshakeTimeout = 5.0;
 // A newcomer may take the place of a partner silent this long (they are likely the same player
 // reconnecting, whose old address the host still holds).
 static constexpr double c_ReplaceSilence = 2.5;
+// What a host tells a client it had already dropped (its game stalled past the timeout, say) that
+// is still sending: the client sees a lost connection (and reconnects by itself), not a session
+// that looks connected while the host no longer plays with it.
+static const char* const c_DroppedReason = "you were away too long, join again";
+static constexpr double c_DroppedMemory = 120.0; // how long a host remembers who it dropped
 // A frame gap this long is our own stall: the partner isn't timed out for what we didn't read.
 static constexpr double c_StallGap = 1.5;
 static constexpr double c_PoseHold = 1.5; // a puppet keeps its last pose this long without a new one
@@ -161,6 +166,9 @@ void Session::Fail(const std::string& p_Reason) {
 
 void Session::DropPeer(const std::string& p_Reason) {
     Log(LogLevel::Info, "net", "partner gone: %s%s", p_Reason.c_str(), LinkSummary().c_str());
+    if (m_Conn && m_PeerHandshaken)
+        m_Dropped = { m_Conn->Remote(), m_Conn->NextSeq(), m_TickNow, -1000.0, true };
+
     ResetSceneState();
     m_PeerScene = {};
     m_Conn.reset();
@@ -557,6 +565,9 @@ void Session::ReceivePackets(double p_Now) {
             continue;
 
         if (m_Role == SessionRole::Host) {
+            if ((!m_Conn || s_From != m_Conn->Remote()) && TellDropped(s_From, s_Buffer, static_cast<size_t>(s_Size), p_Now))
+                continue;
+
             if (!m_Conn) {
                 m_Conn = std::make_unique<Connection>(s_From);
                 m_PeerAcceptedAt = p_Now;
@@ -572,7 +583,7 @@ void Session::ReceivePackets(double p_Now) {
                     m_PeerHandshaken = false;
                 }
                 else {
-                    RejectStranger(s_From, "This session already has two players.");
+                    RejectStranger(s_From, m_Config.fullMessage);
                     continue;
                 }
             }
@@ -589,6 +600,30 @@ void Session::ReceivePackets(double p_Now) {
         while (m_Conn && m_Conn->PopMessage(s_Msg))
             HandleMessage(s_Msg, p_Now);
     }
+}
+
+bool Session::TellDropped(const Endpoint& p_From, const uint8_t* p_Data, size_t p_Size, double p_Now) {
+    if (!m_Dropped.valid || p_From != m_Dropped.endpoint || p_Now - m_Dropped.at > c_DroppedMemory ||
+        Connection::IsJoinPacket(p_Data, p_Size))
+        return false;
+
+    // Unreliable, numbered after the last packet it had from us: its connection still takes that
+    // (a reliable message from a fresh connection would wait forever for the ones before it).
+    if (p_Now - m_Dropped.toldAt >= 0.5) {
+        m_Dropped.toldAt = p_Now;
+        Connection s_Temp(p_From, m_Dropped.nextSeq);
+        s_Temp.SendUnreliable(MsgType::Disconnect, Encode(MsgReject { c_DroppedReason }));
+        std::vector<std::vector<uint8_t>> s_Out;
+        s_Temp.Flush(p_Now, s_Out);
+
+        for (const auto& s_Datagram : s_Out)
+            m_Socket->SendTo(p_From, s_Datagram.data(), s_Datagram.size());
+
+        m_Dropped.nextSeq = s_Temp.NextSeq();
+        Log(LogLevel::Info, "net", "%s, dropped a while ago, still sends: told to join again", p_From.ToString().c_str());
+    }
+
+    return true;
 }
 
 void Session::RejectStranger(const Endpoint& p_From, const std::string& p_Reason) {
@@ -669,6 +704,10 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
 
             if (m_Role == SessionRole::Host)
                 DropPeer(m_PeerName + " left (" + s_Bye.reason + ").");
+            else if (s_Bye.reason == c_DroppedReason) {
+                Fail("Lost connection to the host.");
+                m_LostConnection = true; // reconnects by itself
+            }
             else
                 Fail("The host ended the session (" + s_Bye.reason + ").");
 
@@ -1543,6 +1582,9 @@ void Session::SetOwners(const std::vector<NpcOwnership>& p_Changes) {
             m_Puppets.erase(s_Change.id);
     }
 
+    if (m_Role == SessionRole::Host && !p_Changes.empty())
+        m_World.OnNpcOwners(p_Changes, false);
+
     ReconcilePuppets();
 }
 
@@ -1598,6 +1640,9 @@ void Session::ReleasePuppets() {
     m_Puppets.clear();
     m_UnfollowingUntil.clear();
     m_UnfollowCount.clear();
+    if (m_Role == SessionRole::Host && !m_NpcOwner.empty())
+        m_World.OnNpcOwners({}, true);
+
     m_NpcOwner.clear();
     m_OwnerChangedAt.clear();
     m_ClientChasedUntil.clear();
@@ -1698,6 +1743,9 @@ void Session::UpdateSharedNpcs(double p_Now) {
                     s_Changes.size(), s_Spot.x, s_Spot.y, s_Spot.z);
                 m_OwnerCheck = s_Text;
             }
+
+            // Another guest's game runs it (games of three or four): it stays as it is.
+            std::erase_if(s_Changes, [&](const NpcOwnership& c) { return c.owner == NpcOwner_Client && !m_World.PartnerMayRun(c.id); });
 
             for (size_t i = 0; i < s_Changes.size(); i += kMaxOwnershipsPerMsg) {
                 MsgNpcOwners s_Msg;

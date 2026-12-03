@@ -78,6 +78,10 @@ public:
 
     // Cheap check that a datagram carries our magic and a full header.
     static bool IsPacket(const uint8_t* p_Data, size_t p_Size);
+    // A packet that starts a connection: it carries the first reliable message (a client's Hello).
+    static bool IsJoinPacket(const uint8_t* p_Data, size_t p_Size);
+    // The sequence number our next packet gets.
+    uint16_t NextSeq() const { return m_LocalSeq; }
 
 private:
     struct PendingReliable {

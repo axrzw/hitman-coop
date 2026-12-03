@@ -183,6 +183,11 @@ public:
         markKinds.push_back(p_Kind);
     }
 
+    // Games of three or four: the other players' stand-ins.
+    void ShowOtherAvatar(int p_Player, const coop::Transform& p_Xf) override { others[p_Player] = p_Xf; }
+    void HideOtherAvatar(int p_Player) override { others.erase(p_Player); }
+    std::map<int, coop::Transform> others;
+
     // Test helpers.
     void LoadScene(const coop::SceneDesc& p_Scene, int p_NpcCount, float p_PhaseOffset) {
         inScene = true;
