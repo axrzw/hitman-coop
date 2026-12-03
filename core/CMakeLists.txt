@@ -15,6 +15,7 @@ add_library(coop_core STATIC
         src/Protocol.cpp
         src/RelaySocket.cpp
         src/Session.cpp
+        src/SocketHub.cpp
         src/Socket.cpp
 )
 
@@ -77,6 +78,7 @@ if (COOP_BUILD_TESTS)
             tests/TestCore.cpp
             tests/TestGameEvents.cpp
             tests/TestSession.cpp
+            tests/TestSocketHub.cpp
     )
 
     target_link_libraries(coop_tests PRIVATE coop_core)
