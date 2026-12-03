@@ -1396,7 +1396,9 @@ void HitmanCoop::ProcessCommands(double p_Now) {
         }
 
         if (s_Command.kind == Command::Kind::Kick) {
-            if (m_Session)
+            if (m_Session && s_Command.value >= 0)
+                m_Session->KickGuest(static_cast<size_t>(s_Command.value), "the host ended your session", p_Now);
+            else if (m_Session)
                 m_Session->KickPeer("the host ended your session", p_Now);
 
             continue;
@@ -2384,8 +2386,11 @@ void HitmanCoop::PublishStatus() {
     if (m_HideOverlay)
         s_Overlay.hidden = true;
 
+    std::vector<coop::Party::Player> s_Players = m_Session ? m_Session->Players() : std::vector<coop::Party::Player> {};
+
     std::lock_guard s_Lock(m_StatusMutex);
     m_Status = std::move(s_Status);
+    m_PlayersUi = std::move(s_Players);
     m_Overlay = std::move(s_Overlay);
     m_OverlayReconnecting = m_Reconnecting;
     m_OverlayOurs = m_Tally.State();

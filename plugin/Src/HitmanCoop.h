@@ -363,7 +363,7 @@ private:
         uint16_t port = 0;
         std::string name;
         std::string relay;     // co-op server, empty for none
-        int value = 0;         // signal: which
+        int value = 0;         // signal: which; kick: the guest (-1: the partner)
     };
 
     std::mutex m_CommandMutex;
@@ -373,6 +373,8 @@ private:
     // Status for the UI, written on the game thread.
     std::mutex m_StatusMutex;
     coop::SessionStatus m_Status;
+    // Games of three or four: everyone in the game (host: the guests; guest: the host, then the others).
+    std::vector<coop::Party::Player> m_PlayersUi;
     bool m_InMission = false;
     std::optional<coop::RelayState> m_RelayStatus;
 

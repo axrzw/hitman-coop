@@ -1710,7 +1710,71 @@ void HitmanCoop::DrawPlayTab(const coop::SessionStatus& p_Status, bool p_InMissi
 
     Kit::Gap(10.f);
 
-    if (p_Status.role == coop::SessionRole::Host && p_Status.state == coop::SessionState::Connected) {
+    // Games of three or four: everyone in the game, and (host) a remove button for each.
+    std::vector<coop::Party::Player> s_Players;
+    {
+        std::lock_guard s_Lock(m_StatusMutex);
+        s_Players = m_PlayersUi;
+    }
+
+    const bool s_Group = s_Players.size() > 1;
+
+    if (s_Group) {
+        Kit::Heading(ICON_MD_GROUPS "  Players");
+
+        if (ImGui::BeginTable("##HitmanCoopPlayers", 3, ImGuiTableFlags_SizingStretchProp)) {
+            for (size_t i = 0; i < s_Players.size(); ++i) {
+                const auto& s_Player = s_Players[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextColumn();
+                const bool s_IsHost = p_Status.role == coop::SessionRole::Client && i == 0;
+                ImGui::Text("%s%s", s_Player.name.empty() ? "Player" : s_Player.name.c_str(), s_IsHost ? "  (host)" : "");
+
+                if (!s_Player.seesOthers) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(older mod: sees only you)");
+                }
+
+                ImGui::TableNextColumn();
+
+                if (p_Status.role == coop::SessionRole::Host)
+                    ImGui::TextDisabled("%s, ping %.0f ms", s_Player.synced ? "in the mission" : "joining", s_Player.pingMs);
+
+                ImGui::TableNextColumn();
+
+                if (p_Status.role == coop::SessionRole::Host) {
+                    if (Kit::Button(ICON_MD_PERSON_REMOVE " Remove", Kit::Style::Danger))
+                        ImGui::OpenPopup("##HitmanCoopKickOne");
+
+                    if (ImGui::BeginPopup("##HitmanCoopKickOne")) {
+                        ImGui::Text("Send %s out of your session?", s_Player.name.c_str());
+
+                        if (Kit::Button("Yes, remove them", Kit::Style::Danger)) {
+                            Command s_Kick { Command::Kind::Kick };
+                            s_Kick.value = static_cast<int>(s_Player.index);
+                            PushCommand(s_Kick);
+                            ImGui::CloseCurrentPopup();
+                        }
+
+                        ImGui::SameLine();
+
+                        if (Kit::Button("Cancel", Kit::Style::Secondary))
+                            ImGui::CloseCurrentPopup();
+
+                        ImGui::EndPopup();
+                    }
+                }
+
+                ImGui::PopID();
+            }
+
+            ImGui::EndTable();
+        }
+
+        Kit::Gap(6.f);
+    }
+
+    if (!s_Group && p_Status.role == coop::SessionRole::Host && p_Status.state == coop::SessionState::Connected) {
         if (Kit::Button(ICON_MD_PERSON_REMOVE " Remove partner", Kit::Style::Danger))
             ImGui::OpenPopup("##HitmanCoopKick");
 
@@ -1718,7 +1782,9 @@ void HitmanCoop::DrawPlayTab(const coop::SessionStatus& p_Status, bool p_InMissi
             ImGui::Text("Send %s out of your session?", p_Status.peerName.c_str());
 
             if (Kit::Button("Yes, remove them", Kit::Style::Danger)) {
-                PushCommand({ Command::Kind::Kick });
+                Command s_Kick { Command::Kind::Kick };
+                s_Kick.value = -1;
+                PushCommand(s_Kick);
                 ImGui::CloseCurrentPopup();
             }
 
