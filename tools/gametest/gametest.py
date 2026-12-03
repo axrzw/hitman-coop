@@ -892,9 +892,9 @@ def scenario_netsim(r, ctx):
         check = wait_host(r"sync check: \d+ NPCs", 15)  # the first comes 5 s in; a part may be lost
         r.check("netsim: the sync check finds every NPC in place", check is not None and " 0 over 5 m" in check, (check or "")[:250])
 
-        # The bot stands among NPCs far from the host: the host hands them over.
+        # The bot stands by an NPC far from the host (over 40 m): the host hands it over.
         since = len(host_lines())
-        partner.send("at 80 0 80")
+        partner.send("at 80 0 40")  # 0.15.0 claims only NPCs within 25 m: stand on the (80, 40) circle
         r.check("netsim: NPCs near the bot are handed to it", wait_host(r"to the client", 15, since) is not None)
         partner.send("npcwalk 1.2")
         time.sleep(24)
