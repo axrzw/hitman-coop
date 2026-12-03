@@ -20,7 +20,10 @@ param(
     # certificate file (HITMANCOOP_SIGN_PFX, its password in HITMANCOOP_SIGN_PASSWORD), or Azure
     # Trusted Signing (HITMANCOOP_SIGN_DLIB = the Azure.CodeSigning.Dlib.dll path,
     # HITMANCOOP_SIGN_METADATA = its metadata.json). Without either, the files go out unsigned.
-    [switch]$RequireSigning
+    [switch]$RequireSigning,
+    # A build without the author's update key (forks, CI): the update manifest is left unsigned
+    # (the mod installs no unsigned update, so it is only good for testing).
+    [switch]$NoUpdateSigning
 )
 
 $ErrorActionPreference = "Stop"
@@ -238,7 +241,8 @@ foreach ($B in $Builds) {
     $Text = ($Lines -join "`n") + "`n" + ($Notes -replace "`r", "") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $Update $Manifest), $Text, (New-Object System.Text.UTF8Encoding $false))
     # Signed: the mod (0.13.95 on) takes no update.txt without a matching .sig next to it.
+    if ($NoUpdateSigning) { Write-Warning "$Manifest left unsigned (-NoUpdateSigning)." } else {
     & powershell -NoProfile -File (Join-Path $PSScriptRoot "update-key.ps1") -Sign (Join-Path $Update $Manifest) | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Update "$Manifest.sig"))) { throw "Signing $Manifest failed (tools\update-key.ps1; is .signing\update-key.blob here?)." }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Update "$Manifest.sig"))) { throw "Signing $Manifest failed (tools\update-key.ps1; is .signing\update-key.blob here?)." } }
     Write-Host "Update for game $($B.Game): $Manifest + $($Names.Count) files in $Into"
 }

@@ -63,7 +63,7 @@ jobs:
 
             -   name: Package
                 shell: pwsh
-                run: ./tools/package.ps1
+                run: ./tools/package.ps1 -NoUpdateSigning
 
             -   uses: actions/upload-artifact@v4
                 with:
