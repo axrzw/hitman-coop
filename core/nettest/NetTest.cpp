@@ -215,6 +215,7 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
 
     double s_SyncedAt = -1.0;
     double s_NextPrint = 0.0;
+    double s_LoopPrev = 0.0, s_NextSlowNote = 0.0, s_LastRest = 0.0, s_RestStart = 0.0, s_LastSleep = 0.0;
     double s_Last = Now();
     bool s_Killed = false;
     bool s_SawPartner = false;
@@ -251,8 +252,21 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
                 s_World.StepNpcs(s_Dt);
         }
 
+        const double s_TickStart = Now();
+        s_LastRest = s_RestStart > 0.0 ? s_TickStart - s_RestStart : 0.0;
         s_Session.Tick(s_Now, s_Dt);
+        const double s_TickTime = Now() - s_TickStart;
+        s_RestStart = Now();
         PrintNotes(s_World);
+
+        // A slow loop shows up as ping: say where the time went (once a second at most).
+        if (const double s_Loop = s_Now - s_LoopPrev; s_LoopPrev > 0.0 && s_Loop > 0.05 && s_Now >= s_NextSlowNote) {
+            s_NextSlowNote = s_Now + 1.0;
+            std::printf("slow loop: %.0f ms since the last (tick %.1f ms, the rest before it %.1f ms of which sleep %.1f ms)\n", s_Loop * 1000.0,
+                        s_TickTime * 1000.0, s_LastRest * 1000.0, s_LastSleep * 1000.0);
+        }
+
+        s_LoopPrev = s_Now;
 
         // Games of three or four: who is in, when that changes (read by test scripts).
         if (p_Host && g_Players > 2) {
@@ -342,7 +356,9 @@ int Run(bool p_Host, const std::string& p_Address, uint16_t p_Port) {
         if (s_SyncedAt >= 0.0 && s_Now - s_SyncedAt > g_TestLength)
             break;
 
+        const double s_SleepStart = Now();
         ShortSleep(4);
+        s_LastSleep = Now() - s_SleepStart;
     }
 
     const SessionStatus s_Status = s_Session.Status();

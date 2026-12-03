@@ -128,7 +128,7 @@ jobs:
                         Start-Sleep 3
                         $procs | ForEach-Object { if (-not $_.HasExited) { Stop-Process $_.Id -ErrorAction SilentlyContinue } }
                         Write-Host "== $name"
-                        Get-Content "$d/host.log" | Select-String "Players:" | Out-Host
+                        Get-Content "$d/host.log" | Select-String "Players:|slow loop" | Select-Object -First 30 | Out-Host
                         Get-Content $logs | Select-String "Others:|stats: together" | Out-Host
                         Write-Host "$name - all three in sync: $together, each sees the other two: $seen"
                         return ($together -and $seen)
