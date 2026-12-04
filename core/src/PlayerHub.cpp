@@ -45,7 +45,9 @@ public:
     // Logging, scene and our 47: straight through.
     bool LogEnabled(LogLevel p_Level) const override { return m_World.LogEnabled(p_Level); }
     void Log(LogLevel p_Level, const char* p_Category, const std::string& p_Text) override {
-        if (m_Hub.MaxGuests() > 1)
+        // Numbered only while several guests play: a game of two logs exactly as before (players'
+        // and tests' log readers look for those lines).
+        if (m_Hub.MultiGuest())
             m_World.Log(p_Level, p_Category, "[" + std::to_string(m_Index + 1) + "] " + p_Text);
         else
             m_World.Log(p_Level, p_Category, p_Text);

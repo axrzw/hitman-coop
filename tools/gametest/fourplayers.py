@@ -70,8 +70,11 @@ def run(nettest, out, name, relay_port, host_port):
             time.sleep(1.5)
 
         def send(cmd, text):
-            with open(cmd, "w") as f:
+            # Written whole, then renamed: the bot reads the file as soon as it exists (and deletes
+            # it), so a half-written one was read empty and the command lost.
+            with open(cmd + ".tmp", "w") as f:
                 f.write(text + "\n")
+            os.replace(cmd + ".tmp", cmd)
 
         checks["three bots in sync"] = wait_for([host_log], r"^Players: 3 of 3: Bot-one, Bot-two, Bot-three$", 1, 60)
         time.sleep(6)

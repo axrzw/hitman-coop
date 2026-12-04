@@ -723,3 +723,26 @@ TEST(Party_OfOneIsAPlainSession) {
     CHECK(s_Guest.Status().peerName == "Host");
     CHECK(s_Guest.Players().size() == 1);
 }
+
+// Room for three, one in: the host's log reads as in a game of two (no guest numbers); with a
+// second guest the lines say whose they are.
+TEST(PlayerHub_OneGuestLogsAsAGameOfTwo) {
+    Group g(7, 3);
+    g.HostLoads(6);
+    g.AddGuest("A");
+    g.GuestLoads(0, 6);
+    g.Step(8.0);
+    CHECK(g.AllSynced());
+    const auto s_Has = [&](const char* p_Text) {
+        return std::any_of(g.hostWorld.logLines.begin(), g.hostWorld.logLines.end(),
+            [&](const std::string& l) { return l.find(p_Text) != std::string::npos; });
+    };
+    CHECK(s_Has("sync: together in the mission"));
+    CHECK(!s_Has("[1]"));
+
+    g.AddGuest("B");
+    g.GuestLoads(1, 6);
+    g.Step(8.0);
+    CHECK(g.AllSynced());
+    CHECK(s_Has("sync: [2] together in the mission"));
+}

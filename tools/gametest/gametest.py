@@ -265,8 +265,9 @@ class Game:
         end = time.time() + timeout
         while os.path.exists(self.cmd) and time.time() < end:
             time.sleep(0.1)
-        with open(self.cmd, "w", encoding="utf-8") as f:
+        with open(self.cmd + ".tmp", "w", encoding="utf-8") as f:  # whole, then renamed (the bot reads at once)
             f.write(text + "\n")
+        os.replace(self.cmd + ".tmp", self.cmd)
         while os.path.exists(self.cmd):
             if time.time() > end:
                 raise Failed(f"the mod didn't take the command '{text}'")
