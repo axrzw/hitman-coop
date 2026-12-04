@@ -58,7 +58,9 @@ foreach ($B in $Builds) {
     $Text = Read-Text $B.ModDll
     if (-not $Text.Contains($Version)) { throw "$($B.ModDll) isn't version $Version. Build and install $($B.BuildDir) first." }
     $FileVersion = (Get-Item $B.ModDll).VersionInfo
-    if ("$($FileVersion.FileMajorPart).$($FileVersion.FileMinorPart).$($FileVersion.FileBuildPart)" -ne $Version) {
+    $DllVersion = "$($FileVersion.FileMajorPart).$($FileVersion.FileMinorPart).$($FileVersion.FileBuildPart)"
+    if ($Version.Split(".").Count -ge 4) { $DllVersion += ".$($FileVersion.FilePrivatePart)" }
+    if ($DllVersion -ne $Version) {
         throw "$($B.ModDll)'s version resource says $($FileVersion.FileVersion), not $Version (core\res\Version.h)."
     }
     if (-not $Text.Contains("HitmanCoop build for game $($B.Game)")) { throw "$($B.ModDll) isn't the build for game $($B.Game) (configure $($B.BuildDir) with the matching -DCOOP_SDK)." }
