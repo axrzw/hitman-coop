@@ -1,3 +1,7 @@
+HITMAN Co-op 0.15.0.3 (axrzw/hitman-coop: up to 4 players)
+
+- Bodies no longer jump or slide again and again by themselves near you. A body that fell a little differently in your game stays as it lies where you can see it; one that has to go where it lies for your friend is pulled once, smoothly, and left where it stops.
+
 HITMAN Co-op 0.15.0.2 (axrzw/hitman-coop: up to 4 players)
 
 Fixes from the first games of four

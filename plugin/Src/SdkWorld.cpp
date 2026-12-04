@@ -4192,6 +4192,11 @@ void SdkWorld::LetGoBody(uint64_t p_Id) {
         m_Trace(std::string("body: ") + s_It->second.actor->m_sActorName.c_str() + " let go of by the partner");
 }
 
+bool SdkWorld::InOurSight(const coop::Vec3& p_Pos, float p_Range) const {
+    coop::Transform s_Local;
+    return GetLocalAvatar(s_Local) && coop::Distance(s_Local.pos, p_Pos) < p_Range;
+}
+
 bool SdkWorld::SomeoneNear(const coop::Vec3& p_Pos, float p_Range) const {
     coop::Transform s_Local;
 
@@ -4296,6 +4301,12 @@ void SdkWorld::UpdateMovedBodies() {
         const float s_Off = PullBody(s_Body, s_Dt);
         const float s_Speed = std::sqrt(s_Body.vel.x * s_Body.vel.x + s_Body.vel.y * s_Body.vel.y);
 
+        // Within our 47's sight it is pulled once, smoothly: no hops and no second try. Players saw
+        // bodies jump and slide again and again by themselves for 20 s (a body caught on a step,
+        // 0.15.0.1), worse than one lying a few metres from where it lies for the partner.
+        coop::Transform s_BodyAt;
+        const bool s_Seen = !s_Body.hiddenMove && ActorTransform(s_Actor, s_BodyAt) && InOurSight(s_BodyAt.pos, 25.f);
+
         if (s_Body.stage == MovedBody::Waiting)
             continue;
 
@@ -4306,7 +4317,7 @@ void SdkWorld::UpdateMovedBodies() {
             s_Body.bestOff = s_Off;
             s_Body.progressAt = m_Now;
         }
-        else if (m_Now - s_Body.since > 1.5 && m_Now - s_Body.progressAt > 1.0 && s_Off > 0.8f && s_Speed < 0.15f && s_Body.hops < 2 &&
+        else if (m_Now - s_Body.since > 1.5 && m_Now - s_Body.progressAt > 1.0 && s_Off > 0.8f && s_Speed < 0.15f && s_Body.hops < 2 && !s_Seen &&
             m_Now >= s_Body.hopUntil + 1.0) {
             s_Body.hopUntil = m_Now + 0.12;
             s_Body.progressAt = m_Now;
@@ -4353,7 +4364,7 @@ void SdkWorld::UpdateMovedBodies() {
         // under another body), twice. After that it stays where it is, in plain view: a body that
         // vanished was worse than one a few metres off. Our AI doesn't see it then, so it raises no
         // alarm the partner's game wouldn't.
-        if (s_Body.tries < 2) {
+        if (s_Body.tries < 2 && !s_Seen) {
             ++s_Body.tries;
             ++m_BodyRetries;
             s_Body.stage = MovedBody::Waiting;
@@ -4861,7 +4872,10 @@ void SdkWorld::ApplyPeerBody(const coop::ItemChange& p_Change) {
         if (!m_DownForPartner.count(p_Change.id) || m_MovedBodies.count(p_Change.id) || s_Body.handled || s_Body.hidden || s_Body.peerHidden)
             return;
 
-        const bool s_Move = s_Off > 1.5f && CanMoveBodies();
+        // Fallen a little differently here (each PC's ragdoll falls its own way): left as it lies
+        // where we can see it, unless well off. Pulled 1.5 m by itself in front of players, it was a
+        // body that came to life.
+        const bool s_Move = s_Off > (s_HaveOurs && InOurSight(s_Ours.pos, 25.f) ? 3.f : 1.5f) && CanMoveBodies();
 
         if (m_Trace) {
             char s_Text[200];

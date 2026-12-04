@@ -426,6 +426,8 @@ public:
     // A hit (an SHitInfo) dealt by our own 47: its weapon owner, read through the game's type info.
     bool HitByOurPlayer(const void* p_HitInfo) const;
     // Our 47 or the partner's stand-in within p_Range of p_Pos (someone would see a body move).
+    // Near our own 47 (what our screen may show).
+    bool InOurSight(const coop::Vec3& p_Pos, float p_Range) const;
     bool SomeoneNear(const coop::Vec3& p_Pos, float p_Range) const;
     void MoveBodyTo(uint64_t p_Id, ZActor* p_Actor, const coop::Transform& p_Xf, bool p_Hidden = true);
     void UpdateMovedBodies();
