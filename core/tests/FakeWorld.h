@@ -190,6 +190,27 @@ public:
     void SetOtherSkeleton(int p_Player, const std::vector<int16_t>& p_Parents) override { otherSkeletons[p_Player] = p_Parents; }
     void ShowOtherPose(int p_Player, const coop::Pose&) override { ++otherPoses[p_Player]; }
     std::map<int, coop::Transform> others;
+    void ShowOtherVictim(int p_Player, uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) override {
+        otherVictims[p_Player] = { p_Id, p_Xf, p_Pose, p_Flags };
+    }
+    void ReleaseOtherVictim(int p_Player) override { otherVictims.erase(p_Player); }
+    struct OtherVictim {
+        uint64_t id = 0;
+        coop::Transform xf;
+        coop::Pose pose;
+        uint8_t flags = 0;
+    };
+    std::map<int, OtherVictim> otherVictims;
+    bool HoldsForSomeone(uint64_t p_Id) const {
+        if (remoteVictim.id == p_Id)
+            return true;
+
+        for (const auto& [s_View, s_Victim] : otherVictims)
+            if (s_Victim.id == p_Id)
+                return true;
+
+        return false;
+    }
     std::map<int, coop::OutfitDesc> otherOutfits;
     std::map<int, std::vector<int16_t>> otherSkeletons;
     std::map<int, int> otherPoses;

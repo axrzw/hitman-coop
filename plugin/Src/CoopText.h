@@ -9,7 +9,7 @@
 inline constexpr const char* c_ModVersion = "0.15.0.2"; // this fork (games of up to four)
 // What this mod says it is to the other players: the version, and that it plays games of three or
 // four (coop::kMultiTag). Compared with theirs to warn of different versions.
-inline constexpr const char* c_WireVersion = "0.15.0+mp1";
+inline constexpr const char* c_WireVersion = "0.15.0+mp2";
 // Updates come from this fork (axrzw/hitman-coop: its updates branch, then its latest release),
 // signed with its own key (UpdateKey.h). Off until that key is in UpdateKey.h and the repo's
 // Actions secret UPDATE_KEY_BLOB (see BUILDING-FORK.md): with the author's key still there,

@@ -124,7 +124,7 @@ public:
 
 struct SessionConfig {
     std::string playerName = "Agent";
-    std::string modVersion = "0.15.0+mp1"; // kMultiTag: this mod plays games of three or four
+    std::string modVersion = "0.15.0+mp2"; // kMultiTag: this mod plays games of three or four (2: and their victims)
     std::string gameVersion = "unknown";
 
     double connectTimeout = 10.0;
@@ -322,6 +322,9 @@ public:
     void SendOtherAvatar(uint8_t p_Player, uint32_t p_TimeMs, const Transform& p_Xf);
     void SendOtherPose(uint8_t p_Player, uint32_t p_TimeMs, const Pose& p_Pose);
     void SendOtherInfo(const MsgOtherInfo& p_Info);
+    // Another guest's takedown victim (only to a guest whose mod shows it, SeesOtherVictims).
+    void SendOtherVictim(uint8_t p_Player, MsgVictimPose p_Victim);
+    bool PeerSeesOtherVictims() const { return m_PeerSeesOtherVictims; }
     // Client: the other guests heard of (their names, by the host's number).
     std::vector<std::string> OtherPlayers() const;
 
@@ -517,6 +520,7 @@ private:
     double m_PeerAcceptedAt = 0.0;
     bool m_PeerHandshaken = false;
     bool m_PeerSeesOthers = false;
+    bool m_PeerSeesOtherVictims = false;
 
     // Client, games of three or four: the other guests, each shown as one of our extra stand-ins.
     struct Other {
@@ -526,7 +530,15 @@ private:
         double lastData = -100.0;
         bool shown = false;
         std::string name;
+        // The NPC their 47 is taking down or dragging, played back as the partner's victim is.
+        SnapshotBuffer victimXf;
+        PoseBuffer victimPose { 0.1, 16 };
+        uint64_t victimId = 0;
+        uint8_t victimFlags = 0;
+        double victimAt = -100.0;
+        bool victimShown = false;
     };
+    void LetGoOtherVictim(Other& p_Other);
     std::unordered_map<uint8_t, Other> m_Others;
     Transform m_OtherXfScratch;
     Pose m_OtherPoseScratch;

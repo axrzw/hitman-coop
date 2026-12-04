@@ -63,6 +63,7 @@ enum class MsgType : uint8_t {
     OtherAvatar,
     OtherPose,
     OtherInfo,
+    OtherVictim, // a guest whose mod is +mp2 or newer (SeesOtherVictims)
     Count,
 };
 
@@ -71,7 +72,23 @@ const char* MsgTypeName(MsgType p_Type);
 // In a mod version (MsgHello::modVersion), says the mod plays games of three or four: a host sends
 // the Other* messages only to such a guest (an older mod would take the whole packet as malformed).
 constexpr const char* kMultiTag = "+mp";
-inline bool SeesOthers(const std::string& p_ModVersion) { return p_ModVersion.find(kMultiTag) != std::string::npos; }
+// The number after it ("+mp2": 2), 0 without it. Each step adds Other* messages an older one can't read.
+inline int MultiLevel(const std::string& p_ModVersion) {
+    const size_t s_At = p_ModVersion.find(kMultiTag);
+
+    if (s_At == std::string::npos)
+        return 0;
+
+    int s_Level = 0;
+
+    for (size_t i = s_At + 3; i < p_ModVersion.size() && p_ModVersion[i] >= '0' && p_ModVersion[i] <= '9' && s_Level < 1000; ++i)
+        s_Level = s_Level * 10 + (p_ModVersion[i] - '0');
+
+    return s_Level < 1 ? 1 : s_Level;
+}
+inline bool SeesOthers(const std::string& p_ModVersion) { return MultiLevel(p_ModVersion) >= 1; }
+// +mp2: the other guests' takedown victims too (MsgOtherVictim).
+inline bool SeesOtherVictims(const std::string& p_ModVersion) { return MultiLevel(p_ModVersion) >= 2; }
 
 struct SceneDesc {
     std::string scene;
@@ -253,6 +270,16 @@ struct MsgOtherAvatar {
 struct MsgOtherPose {
     uint8_t player = 0;
     MsgPose body; // epoch, the host's clock and the pose
+
+    void Write(ByteWriter& w) const;
+    bool Read(ByteReader& r);
+};
+
+// The NPC that guest's 47 is taking down or dragging (MsgVictimPose, the host's clock). Unreliable;
+// nothing for a while: let go.
+struct MsgOtherVictim {
+    uint8_t player = 0;
+    MsgVictimPose victim;
 
     void Write(ByteWriter& w) const;
     bool Read(ByteReader& r);

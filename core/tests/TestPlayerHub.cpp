@@ -476,13 +476,13 @@ TEST(Session_StalledGuestFindsItWasDropped) {
 namespace {
 
 struct ThreeUp {
-    explicit ThreeUp(uint32_t p_Seed, const char* p_OldModFor = nullptr) : g(p_Seed, 3) {
+    explicit ThreeUp(uint32_t p_Seed, const char* p_OldModFor = nullptr, const char* p_OldModVersion = "0.15.0") : g(p_Seed, 3) {
         g.HostLoads(10);
         g.hostWorld.player.pos = { 0.f, 0.f, 0.f };
 
         // p_OldModFor is on the upstream mod (0.15.0): no games of three or four.
         for (const char* n : { "A", "B", "C" })
-            g.AddGuest(n, p_OldModFor && std::string(n) == p_OldModFor ? "0.15.0" : nullptr);
+            g.AddGuest(n, p_OldModFor && std::string(n) == p_OldModFor ? p_OldModVersion : nullptr);
 
         const std::vector<int16_t> s_Skeleton { -1, 0, 1, 2 };
         Pose s_Pose;
@@ -805,4 +805,58 @@ TEST(PlayerHub_TheNextGuestTakesThePartnersStandIn) {
     CHECK(g.hostWorld.remoteShown);
     CHECK(s_Name.size() == 1 && g.hostWorld.remoteOutfit.repositoryId == "guest-outfit-" + std::to_string(s_Name[0] - 'A'));
     CHECK(g.hostWorld.others.size() == 1);
+}
+
+// A guest chokes or drags an NPC: every game holds that NPC the same way (the host's, and the other
+// guests'), or it walked on there while choked and its body lay somewhere else on every screen.
+TEST(PlayerHub_AGuestsVictimIsHeldInEveryGame) {
+    ThreeUp u(58);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    for (size_t c = 0; c < 3; ++c) {
+        FakeWorld& s_Chokes = *g.worlds[c];
+        s_Chokes.victim = { 5, { { 11.f, 0.f, 5.f } }, {}, NpcFlag_Alive };
+        s_Chokes.victim.pose.rotations.resize(4);
+        g.Step(2.0);
+
+        CHECK(g.hostWorld.HoldsForSomeone(5));
+
+        for (size_t o = 0; o < 3; ++o)
+            if (o != c)
+                CHECK(g.worlds[o]->otherVictims.size() == 1 && g.worlds[o]->otherVictims.begin()->second.id == 5);
+
+        // Let go: let go everywhere.
+        s_Chokes.victim = {};
+        g.Step(2.0);
+        CHECK(!g.hostWorld.HoldsForSomeone(5));
+
+        for (size_t o = 0; o < 3; ++o)
+            CHECK(g.worlds[o]->otherVictims.empty());
+    }
+
+    // The host's own victim stays the guests' partner's victim, as in a game of two.
+    g.hostWorld.victim = { 6, { { 1.f, 0.f, 0.f } }, {}, NpcFlag_Alive };
+    g.hostWorld.victim.pose.rotations.resize(4);
+    g.Step(2.0);
+
+    for (size_t o = 0; o < 3; ++o)
+        CHECK(g.worlds[o]->remoteVictim.id == 6 && g.worlds[o]->otherVictims.empty());
+}
+
+// A guest on the first games-of-four version (+mp1) can't read other players' victims: never sent.
+TEST(PlayerHub_AFirstMultiVersionGuestIsNotSentVictims) {
+    ThreeUp u(59, "C", "0.15.0+mp1");
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    g.worlds[0]->victim = { 5, { { 11.f, 0.f, 5.f } }, {}, NpcFlag_Alive };
+    g.worlds[0]->victim.pose.rotations.resize(4);
+    g.Step(3.0);
+
+    CHECK(g.worlds[1]->otherVictims.size() == 1);
+    CHECK(g.worlds[2]->otherVictims.empty());
+    CHECK(g.worlds[2]->others.size() == 2);
+    CHECK(g.guests[2]->Status().stats.packetsMalformed == 0);
+    CHECK(g.guests[2]->Synced());
 }

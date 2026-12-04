@@ -40,6 +40,9 @@ public:
     uint32_t infoVersion = 0;          // 0: nobody here; bumped when who they are or how they look changes
     std::vector<uint32_t> infoSent;    // the version each other guest has of every slot (index: slot)
     std::string viewName;              // the name the host's game shows over this guest's stand-in
+    MsgVictimPose victim;              // the NPC this guest's 47 has, as last shown here
+    bool victimWaiting = false;
+    double victimSentAt = -100.0;
     bool toldOldMod = false;
 
     // Logging, scene and our 47: straight through.
@@ -110,6 +113,14 @@ public:
     void ShowRemoteVictim(uint64_t p_Id, const Transform& p_Xf, const Pose& p_Pose, uint8_t p_Flags) override {
         if (view == 0) m_World.ShowRemoteVictim(p_Id, p_Xf, p_Pose, p_Flags);
         else if (view > 0) m_World.ShowOtherVictim(view, p_Id, p_Xf, p_Pose, p_Flags);
+
+        // Passed on to the other guests too (RelayOthers), or only the host saw it: the NPC walked
+        // on in their games while this guest choked it.
+        victim.id = p_Id;
+        victim.xf = p_Xf;
+        victim.body.pose = p_Pose;
+        victim.flags = p_Flags;
+        victimWaiting = true;
     }
     void ReleaseRemoteVictim() override {
         if (view == 0) m_World.ReleaseRemoteVictim();
@@ -598,6 +609,17 @@ void PlayerHub::RelayOthers(double p_Now) {
                 m_Sessions[t]->SendOtherPose(static_cast<uint8_t>(s + 1), s_From.poseTimeMs, s_From.pose);
         }
 
+        // Their victim, at most at the avatar rate (it comes in every frame), on the host's clock.
+        if (s_From.victimWaiting && s_From.infoVersion != 0 && p_Now - s_From.victimSentAt >= 1.0 / 30.0 - 1e-6) {
+            s_From.victim.body.timeMs = static_cast<uint32_t>(p_Now * 1000.0);
+            s_From.victimSentAt = p_Now;
+
+            for (size_t t = 0; t < s_Count; ++t)
+                if (t != s)
+                    m_Sessions[t]->SendOtherVictim(static_cast<uint8_t>(s + 1), s_From.victim);
+        }
+
+        s_From.victimWaiting = false;
         s_From.xfIn.clear();
         s_From.poseWaiting = false;
     }

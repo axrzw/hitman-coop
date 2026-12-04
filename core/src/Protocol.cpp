@@ -42,6 +42,7 @@ const char* MsgTypeName(MsgType p_Type) {
         case MsgType::OtherAvatar: return "OtherAvatar";
         case MsgType::OtherPose: return "OtherPose";
         case MsgType::OtherInfo: return "OtherInfo";
+        case MsgType::OtherVictim: return "OtherVictim";
         default: return "Unknown";
     }
 }
@@ -509,6 +510,15 @@ void MsgOtherPose::Write(ByteWriter& w) const {
 
 bool MsgOtherPose::Read(ByteReader& r) {
     return r.U8(player) && body.Read(r);
+}
+
+void MsgOtherVictim::Write(ByteWriter& w) const {
+    w.U8(player);
+    victim.Write(w);
+}
+
+bool MsgOtherVictim::Read(ByteReader& r) {
+    return r.U8(player) && victim.Read(r);
 }
 
 void MsgOtherInfo::Write(ByteWriter& w) const {

@@ -182,6 +182,7 @@ void Session::DropPeer(const std::string& p_Reason) {
     m_PeerGameVersion.clear();
     m_PeerHandshaken = false;
     m_PeerSeesOthers = false;
+    m_PeerSeesOtherVictims = false;
     m_PeerReadyEpoch = 0;
     m_HasRemoteOutfit = false;
     m_World.Notify(p_Reason);
@@ -205,6 +206,7 @@ void Session::ResetSceneState() {
         s_Other.xf.Clear();
         s_Other.pose.Clear();
         s_Other.lastData = -100.0;
+        LetGoOtherVictim(s_Other);
     }
     m_HostNpcAlive.clear();
     m_DeadSince.clear();
@@ -853,6 +855,37 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
             break;
         }
 
+        case MsgType::OtherVictim: {
+            MsgOtherVictim s_Other;
+
+            if (m_Role == SessionRole::Client && Decode(p_Msg.payload, s_Other) && IsSynced() && s_Other.victim.body.epoch == m_Epoch) {
+                const auto s_It = m_Others.find(s_Other.player);
+
+                if (s_It == m_Others.end() || s_Other.victim.id == 0)
+                    break;
+
+                Other& s_O = s_It->second;
+
+                if (p_Msg.late && s_Other.victim.id != s_O.victimId)
+                    break;
+
+                if (s_Other.victim.id != s_O.victimId) {
+                    LetGoOtherVictim(s_O);
+                    s_O.victimId = s_Other.victim.id;
+                }
+
+                s_O.victimXf.Push(p_Now, s_Other.victim.body.timeMs, s_Other.victim.xf);
+                s_O.victimPose.Push(p_Now, s_Other.victim.body.timeMs, s_Other.victim.body.pose);
+
+                if (!p_Msg.late)
+                    s_O.victimFlags = s_Other.victim.flags;
+
+                s_O.victimAt = p_Now;
+            }
+
+            break;
+        }
+
         case MsgType::OtherInfo: {
             MsgOtherInfo s_Info;
 
@@ -863,6 +896,8 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
                 if (const auto s_It = m_Others.find(s_Info.player); s_It != m_Others.end()) {
                     if (s_It->second.shown)
                         m_World.HideOtherAvatar(s_It->second.view);
+
+                    LetGoOtherVictim(s_It->second);
 
                     if (!s_It->second.name.empty())
                         m_World.Notify(s_It->second.name + " left.");
@@ -1217,6 +1252,7 @@ void Session::HandleHello(const MsgHello& p_Hello, double p_Now) {
     m_PeerGameVersion = p_Hello.gameVersion;
     m_PeerModVersion = p_Hello.modVersion;
     m_PeerSeesOthers = SeesOthers(p_Hello.modVersion);
+    m_PeerSeesOtherVictims = SeesOtherVictims(p_Hello.modVersion);
     m_PeerReadyEpoch = 0;
     m_State = SessionState::Connected;
     m_Message = m_PeerName + " joined.";
@@ -2029,6 +2065,19 @@ void Session::PlayOthers(double p_Now) {
         if (s_Other.view == 0)
             continue;
 
+        // Their victim: as the partner's (let go after 0.6 s of nothing).
+        if (s_Other.victimId != 0 && p_Now - s_Other.victimAt > 0.6) {
+            LetGoOtherVictim(s_Other);
+        }
+        else if (s_Other.victimId != 0) {
+            PlayPair(s_Other.victimXf, s_Other.victimPose);
+
+            if (s_Other.victimXf.Sample(p_Now, m_OtherXfScratch) && s_Other.victimPose.Sample(p_Now, m_OtherPoseScratch)) {
+                m_World.ShowOtherVictim(s_Other.view, s_Other.victimId, m_OtherXfScratch, m_OtherPoseScratch, s_Other.victimFlags);
+                s_Other.victimShown = true;
+            }
+        }
+
         if (p_Now - s_Other.lastData > 3.0) {
             if (s_Other.shown) {
                 m_World.HideOtherAvatar(s_Other.view);
@@ -2050,10 +2099,23 @@ void Session::PlayOthers(double p_Now) {
     }
 }
 
+void Session::LetGoOtherVictim(Other& p_Other) {
+    if (p_Other.victimShown && p_Other.view != 0)
+        m_World.ReleaseOtherVictim(p_Other.view);
+
+    p_Other.victimShown = false;
+    p_Other.victimId = 0;
+    p_Other.victimXf.Clear();
+    p_Other.victimPose.Clear();
+}
+
 void Session::HideOthers() {
-    for (auto& [s_Player, s_Other] : m_Others)
+    for (auto& [s_Player, s_Other] : m_Others) {
         if (s_Other.shown && s_Other.view != 0)
             m_World.HideOtherAvatar(s_Other.view);
+
+        LetGoOtherVictim(s_Other);
+    }
 
     m_Others.clear();
 }
@@ -2090,6 +2152,17 @@ void Session::SendOtherPose(uint8_t p_Player, uint32_t p_TimeMs, const Pose& p_P
     s_Msg.body.timeMs = p_TimeMs;
     s_Msg.body.pose = p_Pose;
     m_Conn->SendUnreliable(MsgType::OtherPose, Encode(s_Msg));
+}
+
+void Session::SendOtherVictim(uint8_t p_Player, MsgVictimPose p_Victim) {
+    if (!m_PeerSeesOtherVictims || !IsSynced() || !m_Conn)
+        return;
+
+    MsgOtherVictim s_Msg;
+    s_Msg.player = p_Player;
+    s_Msg.victim = std::move(p_Victim);
+    s_Msg.victim.body.epoch = m_Epoch;
+    m_Conn->SendUnreliable(MsgType::OtherVictim, Encode(s_Msg));
 }
 
 void Session::SendOtherInfo(const MsgOtherInfo& p_Info) {

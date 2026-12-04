@@ -184,7 +184,7 @@ void SdkWorld::OnSceneCleared() {
         s_Other.shown = false;
     m_RaisedForPeer.clear();
     m_KillEventsByName.clear();
-    m_RemoteVictimStilled = false;
+    m_Victim.stilled = false;
     PoseHook::SetWatched({});
     m_RigBones = 0;
     m_RigHidden = false;
@@ -198,8 +198,9 @@ void SdkWorld::OnSceneCleared() {
     PoseHook::ClearExtraPoses();
     m_LocalVictim = nullptr;
     m_LocalVictimId = 0;
-    m_RemoteVictim = nullptr;
-    m_RemoteVictimId = 0;
+    m_Victim.actor = nullptr;
+    m_Victim.id = 0;
+    m_OtherVictims.clear();
     m_HeldDown.clear();
     m_RigRejected.clear();
     m_PartnerKills.clear();
@@ -1364,7 +1365,7 @@ void SdkWorld::PickLocalVictim() {
         m_VictimPickAt = m_Now;
 
         for (const auto& [s_Id, s_Actor] : m_NpcsById) {
-            if (!s_Actor || !s_Actor->m_bEnabled || m_HeldDown.count(s_Id) || s_Actor == m_RemoteVictim)
+            if (!s_Actor || !s_Actor->m_bEnabled || m_HeldDown.count(s_Id) || HeldForPeer(s_Actor))
                 continue;
 
             ZEntityRef s_Ref;
@@ -1444,15 +1445,54 @@ bool SdkWorld::GetLocalVictim(uint64_t& p_Id, coop::Transform& p_Xf, coop::Pose&
 }
 
 void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) {
+    ShowVictim(m_Victim, true, p_Id, p_Xf, p_Pose, p_Flags);
+}
+
+void SdkWorld::ShowOtherVictim(int p_Player, uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) {
+    ShowVictim(m_OtherVictims[p_Player], false, p_Id, p_Xf, p_Pose, p_Flags);
+}
+
+void SdkWorld::ReleaseOtherVictim(int p_Player) {
+    if (const auto s_It = m_OtherVictims.find(p_Player); s_It != m_OtherVictims.end())
+        ReleaseVictim(s_It->second);
+}
+
+bool SdkWorld::HeldForPeer(const ZActor* p_Actor) const {
+    if (!p_Actor)
+        return false;
+
+    if (p_Actor == m_Victim.actor)
+        return true;
+
+    for (const auto& [s_View, s_Victim] : m_OtherVictims)
+        if (s_Victim.actor == p_Actor)
+            return true;
+
+    return false;
+}
+
+void SdkWorld::ReleaseVictimOf(const ZActor* p_Actor) {
+    if (!p_Actor)
+        return;
+
+    if (p_Actor == m_Victim.actor)
+        ReleaseVictim(m_Victim);
+
+    for (auto& [s_View, s_Victim] : m_OtherVictims)
+        if (s_Victim.actor == p_Actor)
+            ReleaseVictim(s_Victim);
+}
+
+void SdkWorld::ShowVictim(PeerVictim& v, bool p_Partner, uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) {
     if (!m_InScene || m_Mirror)
         return;
 
     ZActor* s_Actor = FindNpc(p_Id);
 
-    if (m_VictimTest) {
+    if (m_VictimTest && p_Partner) {
         // Test (the bot echoing our own takedown): another NPC near the echo plays the victim,
         // since ours is busy in our own takedown. One whose skeleton doesn't fit is passed over.
-        s_Actor = m_RemoteVictim;
+        s_Actor = v.actor;
 
         for (float s_Best = 30.f; const auto& [s_Id, s_Npc] : m_NpcsById) {
             if (s_Actor || !s_Npc || s_Npc == m_LocalVictim || !s_Npc->m_bEnabled || ActorDown(s_Npc) || m_RigRejected.contains(s_Npc))
@@ -1472,53 +1512,57 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
             }
         }
 
-        if (s_Actor == m_RemoteVictim)
-            p_Id = m_RemoteVictimId;
+        if (s_Actor == v.actor)
+            p_Id = v.id;
     }
 
     if (!s_Actor || s_Actor == m_LocalVictim)
         return;
 
-    if (s_Actor != m_RemoteVictim) {
-        ReleaseRemoteVictim();
-        m_RemoteVictim = s_Actor;
-        m_RemoteVictimId = p_Id;
-        m_RemoteVictimRig = 0;
-        m_RemoteVictimDowned = m_HeldDown.count(p_Id) != 0;
-        m_RemoteVictimDragged = false;
-        m_RemoteVictimStilled = false;
+    // Held for another player already (two at once on one NPC): the first keeps it.
+    if (s_Actor != v.actor && HeldForPeer(s_Actor))
+        return;
+
+    if (s_Actor != v.actor) {
+        ReleaseVictim(v);
+        v.actor = s_Actor;
+        v.id = p_Id;
+        v.rig = 0;
+        v.downed = m_HeldDown.count(p_Id) != 0;
+        v.dragged = false;
+        v.stilled = false;
 
         // In the partner's hands, it reacts to nothing here: a guard both players take down at
         // once otherwise saw our own takedown first and raised the alarm. Its AI comes back when
         // the partner lets go (or for the game's own knock-out, see PacifyForPartner).
         if (!ActorDown(s_Actor) && m_Now - m_SceneReadyAt > 3.0) {
             CrashGuards::SetPuppet(s_Actor, true);
-            m_RemoteVictimStilled = true;
+            v.stilled = true;
 
             if (m_Trace)
                 m_Trace("victim: " + std::string(s_Actor->m_sActorName.c_str()) + " held still for the partner");
         }
     }
 
-    m_RemoteVictimFlags = p_Flags;
+    v.flags = p_Flags;
 
     // Down on the partner's screen: knocked out or killed here too, at once, and left to fall the
     // game's own way. Its streamed pose is no use from here: a fall is a ragdoll, and an NPC's
     // animation pose stays standing under one (ours floated up, standing, while it fell). Only a
     // drag (an animation again) is posed from then on.
     if (!(p_Flags & coop::NpcFlag_Alive) || (p_Flags & coop::NpcFlag_Pacified)) {
-        if (!m_RemoteVictimDowned) {
+        if (!v.downed) {
             PoseHook::ClearPoseFor(AnimatorOf(s_Actor));
             PutDown(s_Actor, p_Id, p_Flags);
-            m_RemoteVictimDowned = true;
-            m_RemoteVictimDownPos = p_Xf.pos;
+            v.downed = true;
+            v.downPos = p_Xf.pos;
             return;
         }
 
-        if (!m_RemoteVictimDragged && coop::Distance(m_RemoteVictimDownPos, p_Xf.pos) < 0.75f)
+        if (!v.dragged && coop::Distance(v.downPos, p_Xf.pos) < 0.75f)
             return;
 
-        m_RemoteVictimDragged = true;
+        v.dragged = true;
     }
 
     ZEntityRef s_Ref;
@@ -1528,7 +1572,7 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
     // trails the partner a little while it walks, or the victim floated beside its arms.
     coop::Transform s_Xf = p_Xf;
 
-    if (m_Partner && !m_PartnerHidden && m_HasPartnerSentXf && coop::Distance(p_Xf.pos, m_PartnerSentXf.pos) < 3.f) {
+    if (p_Partner && m_Partner && !m_PartnerHidden && m_HasPartnerSentXf && coop::Distance(p_Xf.pos, m_PartnerSentXf.pos) < 3.f) {
         if (const auto* s_Partner = m_Partner.QueryInterface<ZSpatialEntity>())
             s_Xf = Rebase(p_Xf, m_PartnerSentXf, ToTransform(s_Partner->GetObjectToWorldMatrix()));
     }
@@ -1536,7 +1580,7 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
     // A body (down here already) being dragged: a ragdoll set somewhere stays where it lies, and
     // players saw the stand-in drag nothing while the body stayed put. It is pulled along instead
     // (see PullBody), limp, as a dragged body is. Standing, it is placed and posed.
-    const bool s_Body = m_RemoteVictimDowned && CanMoveBodies();
+    const bool s_Body = v.downed && CanMoveBodies();
 
     if (s_Body) {
         HoldBody(p_Id, s_Actor, s_Xf);
@@ -1547,13 +1591,13 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
     if (auto* s_Spatial = s_Ref.QueryInterface<ZSpatialEntity>(); s_Spatial && m_VictimTestApply != 1 && !s_Body)
         s_Spatial->SetObjectToWorldMatrixFromEditor(ToMatrix(s_Xf));
 
-    PoseToBones(p_Pose, m_RemoteVictimBones);
+    PoseToBones(p_Pose, v.bones);
     void* s_Animator = AnimatorOf(s_Actor);
 
     // The pose only goes on a skeleton laid out like the one it came from: the same NPC on both
     // machines should be, but on another layout it came out upside down. Until the NPC's own pose
     // has been seen (registering it with an empty pose records it), it is only moved.
-    if (m_RemoteVictimRig == 0) {
+    if (v.rig == 0) {
         std::vector<PoseHook::Bone> s_Native;
 
         if (PoseHook::NativePoseOf(s_Animator, s_Native) == 0 || s_Native.empty()) {
@@ -1569,30 +1613,30 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
         // bone by bone, a body's pose lying (and a standing victim's mid-takedown, 88 to 100 bones
         // apart in a live session's log) always "differed", and four of twenty takedowns were
         // never posed.
-        if (!m_VictimTest) {
-            m_RemoteVictimRigDiffer = static_cast<int>(s_Native.size() > m_RemoteVictimBones.size() ? s_Native.size() - m_RemoteVictimBones.size()
-                                                                                                     : m_RemoteVictimBones.size() - s_Native.size());
-            m_RemoteVictimRig = m_RemoteVictimRigDiffer == 0 ? 1 : -1;
+        if (!m_VictimTest || !p_Partner) {
+            v.rigDiffer = static_cast<int>(s_Native.size() > v.bones.size() ? s_Native.size() - v.bones.size()
+                                                                                                     : v.bones.size() - s_Native.size());
+            v.rig = v.rigDiffer == 0 ? 1 : -1;
         }
         else {
-            m_RemoteVictimRigDiffer = CountDisagreeing(m_RemoteVictimBones, s_Native);
-            m_RemoteVictimRig = m_RemoteVictimRigDiffer <= 60 ? 1 : -1;
+            v.rigDiffer = CountDisagreeing(v.bones, s_Native);
+            v.rig = v.rigDiffer <= 60 ? 1 : -1;
         }
 
         if (m_Trace)
-            m_Trace("victim: " + std::string(s_Actor->m_sActorName.c_str()) + " skeleton " + (m_RemoteVictimRig > 0 ? "fits" : "differs") +
-                " (" + std::to_string(m_RemoteVictimRigDiffer) + " bones apart)");
+            m_Trace("victim: " + std::string(s_Actor->m_sActorName.c_str()) + " skeleton " + (v.rig > 0 ? "fits" : "differs") +
+                " (" + std::to_string(v.rigDiffer) + " bones apart)");
 
-        if (m_RemoteVictimRig < 0 && m_VictimTest) {
+        if (v.rig < 0 && m_VictimTest && p_Partner) {
             m_RigRejected.insert(s_Actor);
             PoseHook::ClearPoseFor(s_Animator);
-            m_RemoteVictim = nullptr;
+            v.actor = nullptr;
             return;
         }
     }
 
-    if (m_RemoteVictimRig > 0 && m_VictimTestApply != 2)
-        PoseHook::SetPoseFor(s_Animator, m_RemoteVictimBones);
+    if (v.rig > 0 && m_VictimTestApply != 2)
+        PoseHook::SetPoseFor(s_Animator, v.bones);
     else
         PoseHook::SetPoseFor(s_Animator, {});
 
@@ -1603,30 +1647,34 @@ void SdkWorld::ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, cons
 }
 
 void SdkWorld::ReleaseRemoteVictim() {
-    ZActor* s_Actor = m_RemoteVictim;
-    m_RemoteVictim = nullptr;
+    ReleaseVictim(m_Victim);
+}
+
+void SdkWorld::ReleaseVictim(PeerVictim& v) {
+    ZActor* s_Actor = v.actor;
+    v.actor = nullptr;
 
     if (!s_Actor || !m_InScene)
         return;
 
-    const bool s_Alive = (m_RemoteVictimFlags & coop::NpcFlag_Alive) != 0;
-    const bool s_Down = !s_Alive || (m_RemoteVictimFlags & coop::NpcFlag_Pacified) != 0;
+    const bool s_Alive = (v.flags & coop::NpcFlag_Alive) != 0;
+    const bool s_Down = !s_Alive || (v.flags & coop::NpcFlag_Pacified) != 0;
 
     if (m_Trace)
-        m_Trace("victim: released " + std::string(s_Actor->m_sActorName.c_str()) + " flags " + std::to_string(m_RemoteVictimFlags));
+        m_Trace("victim: released " + std::string(s_Actor->m_sActorName.c_str()) + " flags " + std::to_string(v.flags));
 
-    if (m_RemoteVictimStilled && !m_SessionPuppets.contains(m_RemoteVictimId))
+    if (v.stilled && !m_SessionPuppets.contains(v.id))
         CrashGuards::SetPuppet(s_Actor, false);
 
     // Left by the partner where their stream put it: not ours to tell them about.
-    AgreeBody(m_RemoteVictimId, s_Actor);
+    AgreeBody(v.id, s_Actor);
 
-    m_RemoteVictimStilled = false;
+    v.stilled = false;
 
     // Already put down here: a body dragged is let go of where the partner left it (its ragdoll
     // back on there, see UpdateMovedBodies), one that fell stays where it fell.
-    if (m_RemoteVictimDowned) {
-        LetGoBody(m_RemoteVictimId);
+    if (v.downed) {
+        LetGoBody(v.id);
         return;
     }
 
@@ -1634,7 +1682,7 @@ void SdkWorld::ReleaseRemoteVictim() {
     PoseHook::ClearPoseFor(AnimatorOf(s_Actor));
 
     if (s_Down)
-        PutDown(s_Actor, m_RemoteVictimId, m_RemoteVictimFlags);
+        PutDown(s_Actor, v.id, v.flags);
 }
 
 void SdkWorld::PutDown(ZActor* p_Actor, uint64_t p_Id, uint8_t p_Flags) {
@@ -1742,7 +1790,7 @@ std::string SdkWorld::DescribeVictims() const {
     char s_Text[160];
     std::snprintf(s_Text, sizeof(s_Text), "local %llx%s | remote %llx shown %llu | held %zu",
         static_cast<unsigned long long>(m_LocalVictim ? m_LocalVictimId : 0), m_VictimBones.empty() ? "" : " (posed)",
-        static_cast<unsigned long long>(m_RemoteVictim ? m_RemoteVictimId : 0),
+        static_cast<unsigned long long>(m_Victim.actor ? m_Victim.id : 0),
         static_cast<unsigned long long>(m_VictimPosesShown), m_HeldDown.size());
     std::string s_Out = s_Text;
 
@@ -1755,7 +1803,7 @@ std::string SdkWorld::DescribeVictims() const {
 
     if (m_LocalVictim) {
         std::snprintf(s_Text, sizeof(s_Text), " | local %s dead=%d ko=%d dragged=%d | remote flags=%d | known ko %zu", m_LocalVictim->m_sActorName.c_str(),
-            Dead(m_LocalVictim), Pacified(m_LocalVictim), m_LocalVictim->m_bIsBeingDragged, m_RemoteVictimFlags, g_Pacified.size());
+            Dead(m_LocalVictim), Pacified(m_LocalVictim), m_LocalVictim->m_bIsBeingDragged, m_Victim.flags, g_Pacified.size());
         s_Out += s_Text;
     }
 
@@ -1770,15 +1818,15 @@ std::string SdkWorld::DescribeVictims() const {
     };
     s_Bones("own", m_LocalBones);
     s_Bones("vic", m_VictimBones);
-    s_Bones("shown", m_RemoteVictimBones);
+    s_Bones("shown", m_Victim.bones);
 
-    if (m_RemoteVictim) {
+    if (m_Victim.actor) {
         std::vector<PoseHook::Bone> s_Native;
-        const uint32_t s_Count = PoseHook::NativePoseOf(AnimatorOf(m_RemoteVictim), s_Native);
+        const uint32_t s_Count = PoseHook::NativePoseOf(AnimatorOf(m_Victim.actor), s_Native);
         s_Bones("native", s_Native);
         s_Out += " | native count " + std::to_string(s_Count);
 
-        s_Out += " | rig " + std::to_string(m_RemoteVictimRig) + " apart " + std::to_string(m_RemoteVictimRigDiffer);
+        s_Out += " | rig " + std::to_string(m_Victim.rig) + " apart " + std::to_string(m_Victim.rigDiffer);
     }
     return s_Out;
 }
@@ -2997,7 +3045,7 @@ void SdkWorld::SetNpcTransform(uint64_t p_Id, const coop::Transform& p_Xf) {
     ZActor* s_Actor = FindNpc(p_Id);
 
     // The partner's victim is placed by their stream, not the host's snapshot; ours by our 47.
-    if (!s_Actor || s_Actor == m_RemoteVictim || s_Actor == m_LocalVictim)
+    if (!s_Actor || HeldForPeer(s_Actor) || s_Actor == m_LocalVictim)
         return;
 
     ZEntityRef s_Ref;
@@ -3175,7 +3223,7 @@ void SdkWorld::ShowNpcPose(uint64_t p_Id, const coop::Pose& p_Pose) {
     ZActor* s_Actor = FindNpc(p_Id);
 
     // Our own takedown victim moves with our 47.
-    if (!s_Actor || s_Actor == m_LocalVictim || s_Actor == m_RemoteVictim)
+    if (!s_Actor || s_Actor == m_LocalVictim || HeldForPeer(s_Actor))
         return;
 
     if (void* s_Animator = AnimatorOf(s_Actor)) {
@@ -3185,7 +3233,7 @@ void SdkWorld::ShowNpcPose(uint64_t p_Id, const coop::Pose& p_Pose) {
 }
 
 void SdkWorld::ClearNpcPose(uint64_t p_Id) {
-    if (ZActor* s_Actor = FindNpc(p_Id); s_Actor && s_Actor != m_RemoteVictim)
+    if (ZActor* s_Actor = FindNpc(p_Id); s_Actor && !HeldForPeer(s_Actor))
         PoseHook::ClearPoseFor(AnimatorOf(s_Actor));
 }
 
@@ -4193,7 +4241,7 @@ void SdkWorld::UpdateMovedBodies() {
         }
 
         // Our own 47 took it (dragging, dumping): the game's from here.
-        if (s_Actor != m_RemoteVictim && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped)) {
+        if (!HeldForPeer(s_Actor) && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped)) {
             if (m_Trace)
                 m_Trace(std::string("body: ") + s_Actor->m_sActorName.c_str() + " taken by our 47");
 
@@ -4697,12 +4745,12 @@ void SdkWorld::CollectBodyChanges(std::vector<coop::ItemChange>& p_Out) {
         }
 
         // In our 47's hands (even right after the takedown).
-        if (s_Actor != m_RemoteVictim && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped))
+        if (!HeldForPeer(s_Actor) && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped))
             s_Body.handled = true;
 
         // Where it fell, in each game its own way (a fall takes a few seconds): nothing to tell. The
         // partner's victim moves with their stream.
-        if (m_Now - s_Body.downAt < 4.0 || s_Actor == m_RemoteVictim) {
+        if (m_Now - s_Body.downAt < 4.0 || HeldForPeer(s_Actor)) {
             s_Body.agreed = s_Body.last = s_Xf.pos;
             s_Body.stillSince = m_Now;
             continue;
@@ -4797,8 +4845,7 @@ void SdkWorld::ApplyPeerBody(const coop::ItemChange& p_Change) {
     }
 
     // At rest there: the partner has let go of it.
-    if (s_Actor == m_RemoteVictim)
-        ReleaseRemoteVictim();
+    ReleaseVictimOf(s_Actor);
 
     const bool s_PutAway = (p_Change.flags & coop::ItemFlag_BodyHidden) != 0;
 

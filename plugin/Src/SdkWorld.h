@@ -68,6 +68,9 @@ public:
     bool GetLocalVictim(uint64_t& p_Id, coop::Transform& p_Xf, coop::Pose& p_Pose, uint8_t& p_Flags) override;
     void ShowRemoteVictim(uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) override;
     void ReleaseRemoteVictim() override;
+    // Another player's victim (games of three or four, p_Player: their view): as the partner's.
+    void ShowOtherVictim(int p_Player, uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags) override;
+    void ReleaseOtherVictim(int p_Player) override;
     void ListNpcs(std::vector<coop::NpcState>& p_Out) const override;
     void SetNpcTransform(uint64_t p_Id, const coop::Transform& p_Xf) override;
     void SetNpcPuppet(uint64_t p_Id, bool p_Puppet) override;
@@ -655,13 +658,31 @@ private:
     double m_LocalVictimDownAt = -1.0;
     std::vector<PoseHook::Bone> m_VictimBones;
     // The partner's victim, posed and placed as on their screen.
-    ZActor* m_RemoteVictim = nullptr;
-    uint64_t m_RemoteVictimId = 0;
-    uint8_t m_RemoteVictimFlags = 0;
-    std::vector<PoseHook::Bone> m_RemoteVictimBones;
+    // The same for the other players' victims in games of three or four (by their view): an NPC
+    // another player chokes or drags is held and moved the same way here, or it walked on here
+    // while they choked it, and its body lay somewhere else on every screen.
+    struct PeerVictim {
+        ZActor* actor = nullptr;
+        uint64_t id = 0;
+        uint8_t flags = 0;
+        std::vector<PoseHook::Bone> bones;
+        int rig = 0; // 0: not checked yet, 1: its skeleton fits the pose, -1: it doesn't
+        int rigDiffer = 0;
+        bool downed = false;  // put down here already
+        bool dragged = false; // and moved since (a drag), so posed again
+        // Its AI held still while the player has it: standing beside our 47's takedown, it saw that
+        // and raised the alarm, though the partner was taking it down at the same moment.
+        bool stilled = false;
+        coop::Vec3 downPos;
+    };
+    PeerVictim m_Victim;
+    std::map<int, PeerVictim> m_OtherVictims;
     uint64_t m_VictimPosesShown = 0;
-    int m_RemoteVictimRig = 0; // 0: not checked yet, 1: its skeleton fits the pose, -1: it doesn't
-    int m_RemoteVictimRigDiffer = 0;
+    void ShowVictim(PeerVictim& v, bool p_Partner, uint64_t p_Id, const coop::Transform& p_Xf, const coop::Pose& p_Pose, uint8_t p_Flags);
+    void ReleaseVictim(PeerVictim& v);
+    // In another player's hands here (the partner's or another's).
+    bool HeldForPeer(const ZActor* p_Actor) const;
+    void ReleaseVictimOf(const ZActor* p_Actor);
     std::unordered_set<ZActor*> m_RigRejected; // test only
     coop::Transform m_PartnerSentXf; // where the partner said they are, before the stand-in follows
     bool m_HasPartnerSentXf = false;
@@ -770,12 +791,6 @@ private:
     bool PacifyForPartner(ZActor* p_Actor);
     // Knocks out (alive) or kills the partner's victim here, as it is on their screen.
     void PutDown(ZActor* p_Actor, uint64_t p_Id, uint8_t p_Flags);
-    bool m_RemoteVictimDowned = false; // put down here already
-    bool m_RemoteVictimDragged = false; // and moved since (a drag), so posed again
-    // Its AI held still while the partner has it: standing beside our 47's takedown, it saw that
-    // and raised the alarm, though the partner was taking it down at the same moment.
-    bool m_RemoteVictimStilled = false;
-    coop::Vec3 m_RemoteVictimDownPos;
     // Knocked out by the partner. There is no way to knock an NPC out on command, so here it is
     // killed without a ragdoll and held in the partner's last pose, but still reported as alive.
     std::unordered_set<uint64_t> m_HeldDown;
