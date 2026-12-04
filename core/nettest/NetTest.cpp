@@ -27,6 +27,7 @@
 #include <timeapi.h>
 
 #include "../tests/FakeWorld.h"
+#include "../res/Version.h"
 #include "coop/Party.h"
 #include "coop/RelaySocket.h"
 
@@ -1121,7 +1122,7 @@ int main(int argc, char** argv) {
     timeBeginPeriod(1);
     std::printf("==============================================\n"
                 "  HITMAN CO-OP  -  connection test\n"
-                "  created by Jordan Rodrigues\n"
+                "  created by Jordan Rodrigues, version " COOP_VERSION_TEXT "\n"
                 "==============================================\n\n");
 
     // "--relay host[:port]" anywhere picks the co-op server; "--relay none" turns it off.
