@@ -846,7 +846,7 @@ private:
         bool target = false;
         bool down = false; // marked already down (a body): not cleared for being down
     };
-    bool m_Sounds = true;
+    bool m_Sounds = false;
     bool m_Feet = false;
     bool m_ToastKillFeed = true, m_ToastChallenges = true, m_ToastAlerts = true, m_ToastChat = true;
     bool m_PartnerMenuIgnored = false;

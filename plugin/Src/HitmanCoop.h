@@ -413,7 +413,7 @@ private:
     int m_MaxPlayersUi = 4;   // players in all when we host (2 to 4)
     float m_Colour[3] = { 0.43f, 0.78f, 1.f };
     char m_QuickBuffers[8][64] {};
-    bool m_Sounds = true;
+    bool m_Sounds = false;
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
     int m_HudCorner = 0;      // 0 top right, 1 top left, 2 bottom right, 3 bottom left
@@ -424,7 +424,7 @@ private:
 
     // Settings shared with the game thread.
     std::atomic<bool> m_PauseTogetherSetting { true };
-    std::atomic<bool> m_SoundsSetting { true };
+    std::atomic<bool> m_SoundsSetting { false };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };

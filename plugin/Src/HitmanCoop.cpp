@@ -619,7 +619,10 @@ void HitmanCoop::LoadSettings() {
     m_AutoReconnect = GetSettingBool("general", "auto_reconnect", true);
     m_HidePartnerKills = GetSettingBool("online", "hide_partner_kills_from_game", false);
     m_ShowRadar = GetSettingBool("general", "show_radar", true);
-    m_Sounds = GetSettingBool("general", "sounds", true);
+    // The Windows beep on warnings and chat: off unless asked for (players found it grating, with
+    // three or four players it came on every death, spotting and join). A new key, so it is off for
+    // everyone who had the old one saved as on.
+    m_Sounds = GetSettingBool("general", "windows_sounds", false);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -785,7 +788,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingBool("general", "pause_together", m_PauseTogether);
     SetSettingBool("general", "auto_reconnect", m_AutoReconnect);
     SetSettingBool("general", "show_radar", m_ShowRadar);
-    SetSettingBool("general", "sounds", m_Sounds);
+    SetSettingBool("general", "windows_sounds", m_Sounds);
     SetSettingBool("general", "hotkeys", m_Hotkeys);
     SetSettingBool("general", "start_together", m_WaitForPartner);
     SetSettingInt("general", "hud_corner", m_HudCorner);

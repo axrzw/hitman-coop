@@ -1998,7 +1998,7 @@ void HitmanCoop::DrawSettingsTab() {
         ImGui::EndDisabled();
         s_Changed |= ImGui::Checkbox("Start together (hold my mission until my partner has loaded in, up to 90 s)", &m_WaitForPartner);
         s_Changed |= ImGui::Checkbox("Reconnect by myself when the connection drops", &m_AutoReconnect);
-        s_Changed |= ImGui::Checkbox("Sounds for my partner's messages, marks and warnings", &m_Sounds);
+        s_Changed |= ImGui::Checkbox("Windows beep on messages, marks and warnings", &m_Sounds);
     }
 
     if (ImGui::CollapsingHeader(ICON_MD_DASHBOARD " HUD and overlay")) {
