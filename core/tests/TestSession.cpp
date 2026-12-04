@@ -1864,3 +1864,45 @@ TEST(Session_DeathIsToldOnlyByTheGameThatKilledIt) {
     d.Step(3.0);
     CHECK_MSG(!d.hostWorld.npcs[0x1002].Alive(), "the client's kill didn't reach the host");
 }
+
+// A partner's mission load stalls their game (no acks for seconds): that is no bad link. Taken for
+// one, NPC detail was halved and "link struggling" logged on every restart (players' logs: rtt
+// 1433 ms "during the reload"), and for a while after the load too.
+TEST(Session_ALoadingPartnerIsNoBadLink) {
+    Duo d(51);
+    d.HostLoads(c_Miami, 2);
+    d.ClientLoads(c_Miami, 2, 0.f);
+    d.Start();
+    REQUIRE(d.StepUntilSynced(2.0));
+    d.Step(3.0);
+    REQUIRE(!d.host.Status().congested);
+
+    d.client.NotifyBusy(d.t, 60, LoadStage_Loading, c_Miami.scene);
+    d.Step(0.3);
+    bool s_Congested = false;
+
+    // The client's game loads for 6 s: a frame now and then (one every 0.7 s), the host plays on.
+    double s_NextClientTick = d.t + 0.7;
+
+    for (const double s_End = d.t + 6.0; d.t < s_End;) {
+        d.t += d.dt;
+        d.net->SetTime(d.t);
+        d.host.Tick(d.t, static_cast<float>(d.dt));
+
+        if (d.t >= s_NextClientTick) {
+            d.client.Tick(d.t, 0.7f);
+            s_NextClientTick = d.t + 0.7;
+        }
+
+        s_Congested = s_Congested || d.host.Status().congested || d.client.Status().congested;
+    }
+
+    d.client.OnLocalSceneLoaded();
+
+    for (const double s_End = d.t + 12.0; d.t < s_End;) {
+        d.Step(d.dt);
+        s_Congested = s_Congested || d.host.Status().congested || d.client.Status().congested;
+    }
+
+    CHECK(!s_Congested);
+}

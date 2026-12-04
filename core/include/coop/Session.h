@@ -430,6 +430,10 @@ private:
     double RateScale() const { return m_Congested ? 2.0 : 1.0; }
     bool m_Congested = false;
     int m_StruggleChecks = 0;
+    // Either game loading (ours said so, or the partner's): acks wait for the load, so the round trip
+    // then says nothing about the link. Not judged until a few seconds after.
+    double m_LocalBusyUntil = 0.0;
+    double m_LoadQuietUntil = 0.0;
     double m_CongestedSeen = -100.0;
     double m_NextLinkCheck = 0.0;
     double m_MinRtt = 1e9;

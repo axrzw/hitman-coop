@@ -1,3 +1,8 @@
+HITMAN Co-op 0.15.0.4 (axrzw/hitman-coop: up to 4 players)
+
+- A mission loading (a restart, a new mission) is no longer taken for a bad connection: before, every restart logged "link struggling" and sent less NPC detail for a while after.
+- F2 > About and bug reports say "build for game 3.290/3.300" (the 3.290 build has always been the one for 3.300 too).
+
 HITMAN Co-op 0.15.0.3 (axrzw/hitman-coop: up to 4 players)
 
 - Bodies no longer jump or slide again and again by themselves near you. A body that fell a little differently in your game stays as it lies where you can see it; one that has to go where it lies for your friend is pulled once, smoothly, and left where it stops.

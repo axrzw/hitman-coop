@@ -3,6 +3,32 @@
 All notable changes to HITMAN Co-op, created by **Jordan Rodrigues**.
 Both players always need the same version.
 
+## 0.15.0.1 to 0.15.0.4 (2026-12-04, axrzw/hitman-coop): games of up to four, fixes from real games
+
+Each fix: cause / fix / evidence.
+- **Restart crash (the player who follows a restart).** Cause: the restart made for the partner ran while
+  item requests (copies of the partner's items, the stand-in's held item) were still on their way, or in the
+  frame the two games met; the answer came for a torn-down stand-in. Fix: that restart waits until those
+  requests are answered (at most 10 s) and 2 s after the games meet or part. Evidence: two crash reports
+  (hitman3.exe+0x43d823 on 3.300, 3 s into the reload after "restart: for the partner"); faults caught in
+  OnStandInItemCreated in the same session; the player who pressed Restart never crashed. Not yet re-tested in game.
+- **Bodies moving by themselves.** Cause: a body pulled to where it lies for the partner, near our 47, was
+  hopped and retried up to 3 times over 20 s. Fix: near our 47 (25 m) one smooth pull, no hops or retries; a
+  body that fell up to 3 m differently stays as it lies where we can see it. Evidence: players' logs
+  ("caught 4.8 m off, hop 1/2 ... stalled ... trying again", 6 times for one body).
+- **NPC choked by player 3 or 4 walked on for the others; bodies apart.** Cause: only the partner's victim
+  was shown (ShowOtherVictim did nothing, never relayed). Fix: MsgOtherVictim (+mp2), every game holds that
+  NPC as the partner's victim is held. Evidence: core tests PlayerHub_AGuestsVictimIsHeldInEveryGame and
+  PlayerHub_AFirstMultiVersionGuestIsNotSentVictims.
+- **A loading game taken for a bad link.** Cause: a load stalls that game and its acks; the round trip
+  looked like 1433-4347 ms. Fix: the link isn't judged while either game loads and for 5 s after. Evidence:
+  players' logs; core test Session_ALoadingPartnerIsNoBadLink (fails without the fix).
+- **One guest's save-load restarted everyone** (games of three or four). Fix: only that guest's game goes back.
+- **Wrong weapon/outfit/name on the partner's stand-in after its player left.** Fix: the next guest moves in.
+- **Windows beep on every message.** Off by default (Settings).
+- "build for game 3.290" read as a version mismatch on 3.300: it is the build for both (ZHMModSDK 4.2.1 is
+  the newest SDK; 3.300 kept its patterns). F2 > About now says "3.290/3.300".
+
 ## 0.15.0 (2026-12-01): made for game 3.300, with Steam invites
 
 Both players need 0.15.0 (network protocol 19: it doesn't connect to 0.14.0). 0.14.0 updates itself

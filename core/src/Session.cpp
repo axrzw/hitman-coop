@@ -244,6 +244,8 @@ void Session::OnLocalSceneLoaded() {
     }
 
     // Our load is done: the partner stops waiting.
+    m_LocalBusyUntil = 0.0;
+
     if (m_Conn && m_State == SessionState::Connected)
         m_Conn->SendReliable(MsgType::Busy, Encode(MsgBusy { 0 }));
 }
@@ -331,6 +333,7 @@ void Session::NotifyBusy(double p_Now, uint16_t p_Seconds, uint8_t p_Stage, cons
     if (m_State != SessionState::Connected || !m_Conn)
         return;
 
+    m_LocalBusyUntil = p_Seconds == 0 ? 0.0 : p_Now + p_Seconds;
     MsgBusy s_Busy { p_Seconds, p_Seconds == 0 ? static_cast<uint8_t>(LoadStage_None) : p_Stage, p_Seconds == 0 ? std::string() : p_Scene.substr(0, 256) };
     m_Conn->SendReliable(MsgType::Busy, Encode(s_Busy));
     FlushTo(p_Now); // now: the stall may come before the next tick
@@ -1628,8 +1631,14 @@ void Session::UpdateLink(double p_Now) {
     // Reliable messages piling up, or the round trip well above its best, for 1.5 s on end: the
     // link can't carry what we send (a mission's first moments send a burst, and a hitch delays
     // one ack: neither counts). NPC detail goes at half the rate until it has been fine for 4 s.
-    const bool s_Struggling = s_Stats.reliablePending > 48 ||
-        (s_Stats.rttMs > 0.0 && m_MinRtt < 1e8 && s_Stats.rttMs > m_MinRtt * 2.0 + 120.0);
+    // Not while either game loads, nor for 5 s after: a load stalls that game for seconds and its
+    // acks with it (players' logs: "link struggling, rtt 1433 ms" on every restart).
+    if (p_Now < m_LocalBusyUntil || p_Now < m_PeerBusyUntil)
+        m_LoadQuietUntil = p_Now + 5.0;
+
+    const bool s_Loading = p_Now < m_LoadQuietUntil;
+    const bool s_Struggling = !s_Loading && (s_Stats.reliablePending > 48 ||
+        (s_Stats.rttMs > 0.0 && m_MinRtt < 1e8 && s_Stats.rttMs > m_MinRtt * 2.0 + 120.0));
     m_StruggleChecks = s_Struggling ? m_StruggleChecks + 1 : 0;
 
     if (m_StruggleChecks >= 3) {

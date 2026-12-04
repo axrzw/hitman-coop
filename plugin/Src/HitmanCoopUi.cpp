@@ -2255,7 +2255,7 @@ void HitmanCoop::DrawAboutTab(const coop::SessionStatus& p_Status) {
     ImGui::TextColored(c_Red, "HITMAN CO-OP %s", c_ModVersion);
     ImGui::PopFont();
     ImGui::TextColored(c_Gold, ICON_MD_STAR " Created by %s", c_Author);
-    ImGui::TextDisabled("Protocol %u, game %s, build for game %s.x", coop::kProtocolVersion, m_GameVersion.c_str(), c_GameTarget);
+    ImGui::TextDisabled("Protocol %u, game %s, build for game %s", coop::kProtocolVersion, m_GameVersion.c_str(), c_GameTargetText);
     ImGui::Spacing();
     ImGui::TextWrapped("A fan-made two-player co-op mod for HITMAN World of Assassination. It isn't made, endorsed or supported by "
                        "IO Interactive. Use it at your own risk.");
@@ -2320,7 +2320,7 @@ void HitmanCoop::DrawAboutTab(const coop::SessionStatus& p_Status) {
 // Everything a bug report needs, for the clipboard (no addresses: it may be posted publicly).
 std::string HitmanCoop::Diagnostics(const coop::SessionStatus& p_Status) {
     std::ostringstream s_Out;
-    s_Out << "HITMAN Co-op " << c_ModVersion << " (protocol " << coop::kProtocolVersion << "), game " << m_GameVersion << ", build for game " << c_GameTarget << ".x\n";
+    s_Out << "HITMAN Co-op " << c_ModVersion << " (protocol " << coop::kProtocolVersion << "), game " << m_GameVersion << ", build for game " << c_GameTargetText << "\n";
     s_Out << "Game patches: " << CrashGuards::Report() << "\n";
     s_Out << "Pause control: " << (GamePause::Available() ? "found" : "not found") << "\n";
     s_Out << "Online: " << OnlineWatch::Describe() << "\n";

@@ -6,7 +6,7 @@
 #include <string_view>
 
 // Words and numbers the game-thread code and the UI share.
-inline constexpr const char* c_ModVersion = "0.15.0.3"; // this fork (games of up to four)
+inline constexpr const char* c_ModVersion = "0.15.0.4"; // this fork (games of up to four)
 // What this mod says it is to the other players: the version, and that it plays games of three or
 // four (coop::kMultiTag). Compared with theirs to warn of different versions.
 inline constexpr const char* c_WireVersion = "0.15.0+mp2";
@@ -34,6 +34,9 @@ inline bool GameSupported(const std::string& p_GameVersion) {
         return true;
     return std::string(c_GameTarget) == "3.290" && p_GameVersion.rfind("3.300.", 0) == 0;
 }
+// For people: the game versions this build is for ("3.290/3.300" for the 3.290 build, which runs
+// 3.300 too). The log's build line (c_BuildMark) keeps the target alone: tools look for it.
+inline constexpr const char* c_GameTargetText = COOP_SDK_VERSION == 40201 ? "3.290/3.300" : COOP_GAME_TARGET;
 inline constexpr const char* c_SdkName = COOP_SDK_VERSION == 40201 ? "4.2.1" : COOP_SDK_VERSION == 40101 ? "4.1.1" : "4.0.0-rc.1";
 // In the DLL as it is, so tools/package.ps1 can tell the builds apart (and the log names it).
 inline constexpr const char* c_BuildMark = "HitmanCoop build for game " COOP_GAME_TARGET;
