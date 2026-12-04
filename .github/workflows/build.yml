@@ -160,13 +160,15 @@ jobs:
                     GH_TOKEN: ${{ github.token }}
                 run: |
                     v=$RELEASE_VERSION
-                    if [ "$RELEASE_SIGNED" != 1 ]; then
-                        gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt \
-                            _dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt
-                        exit 0
+                    files=(_dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt)
+                    [ "$RELEASE_SIGNED" = 1 ] && files+=(_dist/update-$v/update*.txt _dist/update-$v/update*.txt.sig)
+                    # Made on GitHub's page (Releases > Draft a new release, tag v<version>): the files go onto it.
+                    if gh release view "v$v" > /dev/null 2>&1; then
+                        gh release upload "v$v" --clobber "${files[@]}"
+                    else
+                        gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt "${files[@]}"
                     fi
-                    gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt \
-                        _dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt _dist/update-$v/update*.txt _dist/update-$v/update*.txt.sig
+                    [ "$RELEASE_SIGNED" = 1 ] || exit 0
                     # The updates branch: what the mod reads first (update.txt, its .sig, the files it names).
                     git config user.name "github-actions[bot]"
                     git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
