@@ -3134,7 +3134,24 @@ void SdkWorld::RestartMission() {
         m_RestartAskedAt = m_Now;
 }
 
-void SdkWorld::UpdateRestart(bool p_Playing) {
+bool SdkWorld::ItemRequestsInFlight() const {
+    for (const StandInSlot* s_Slot : { &m_HandSlot, &m_BackSlot })
+        if (s_Slot->ticket && m_Now - s_Slot->askedAt < 10.0)
+            return true;
+
+    for (const auto& [s_Id, s_Copy] : m_Copies)
+        if (s_Copy.ticket && m_Now - s_Copy.askedAt < 10.0)
+            return true;
+
+    return false;
+}
+
+void SdkWorld::UpdateRestart(bool p_Playing, bool p_Together) {
+    if (p_Together != m_Together) {
+        m_Together = p_Together;
+        m_TogetherChangedAt = m_Now;
+    }
+
     if (m_RestartAskedAt < 0.0)
         return;
 
@@ -3161,6 +3178,21 @@ void SdkWorld::UpdateRestart(bool p_Playing) {
     // change off over the next frames, and a restart in the middle of it read an actor the
     // restart had already taken out (a guest's game went down 37 ms after the hide, 0.13.95).
     if (m_Now - m_StandInChangedAt < 1.0)
+        return;
+
+    // Not right after we came together in the mission (or parted): the partner restarted from their
+    // failed mission's screen, their new mission met ours and the restart came in the same frame.
+    // Restarting then, with the items, copies and stand-in the meeting had just asked the game for
+    // still being made, the game went down 3 s into the load (+0x43d823, 3.300.0, a player's
+    // report).
+    if (m_Now - m_TogetherChangedAt < 2.0)
+        return;
+
+    // Nor while an item we asked the game for (a copy of the partner's, what the stand-in carries)
+    // is still being made: its answer came after the restart had torn down the stand-in it was for,
+    // and the game went down as the new mission came in (the player who followed a restart, twice
+    // in one evening; the one who pressed Restart, paused, never). At most 10 s.
+    if (ItemRequestsInFlight())
         return;
 
     // Their pause menu, which they restarted from, held ours: let go first, restart a frame later.

@@ -1,6 +1,7 @@
 HITMAN Co-op 0.15.0.2 (axrzw/hitman-coop: up to 4 players)
 
 Fixes from the first games of four
+- Fixed: the game of the player who followed a restart could crash as the mission loaded again. Their game now waits until it is safe to restart (a moment after you meet in the mission, and until the game has finished making the items it was asked for).
 - No more Windows beep on every message (a death, being spotted, someone joining). Settings has a switch to bring it back.
 - A friend who loads a save or restarts no longer sends everyone back with them: only their game goes back, and the others are told.
 - An NPC another player chokes, knocks out or drags is held the same way in everyone's game: before, it walked on for the others while it was being choked, and its body lay somewhere else on every screen. Everyone needs 0.15.0.2 for this (0.15.0.1 still plays, without it).

@@ -1815,7 +1815,7 @@ void HitmanCoop::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
 
     m_World.UpdatePauseCap();
     UpdateWaitForPartner(s_Now, m_FrameStatus);
-    m_World.UpdateRestart(m_LevelState == static_cast<int>(ZLevelManager::EGameState::EGS_Playing));
+    m_World.UpdateRestart(m_LevelState == static_cast<int>(ZLevelManager::EGameState::EGS_Playing), m_Session && m_FrameStatus.synced);
 
     // What the world tells the partner itself (a body's clothes taken, an item dropped). Kept while
     // not synced (the partner loading in): taken then, a stripped body stayed dressed for them.

@@ -86,7 +86,9 @@ public:
     bool m_RestartForPartner = false;
     // The partner's restart, made from the frame update once our mission is playing and nothing of
     // ours holds it paused (see UpdateRestart).
-    void UpdateRestart(bool p_Playing);
+    // p_Together: in the mission with the partner (the session's synced) this frame.
+    void UpdateRestart(bool p_Playing, bool p_Together);
+    bool ItemRequestsInFlight() const;
     double m_RestartAskedAt = -1.0;
     void ShowNpcPose(uint64_t p_Id, const coop::Pose& p_Pose) override;
     void ClearNpcPose(uint64_t p_Id) override;
@@ -520,6 +522,8 @@ public:
     void NoteNpcTable();
     void FlushNpcPins();
     bool m_StandInItemsOff = false; // the game faulted attaching one: none until the next mission
+    double m_TogetherChangedAt = -100.0; // when we last came together in a mission or parted (see UpdateRestart)
+    bool m_Together = false;
     double m_StandInChangedAt = -100.0; // the stand-in last shown, hidden or given an item (see UpdateRestart)
     int ForgetStandInItem(const ZEntityRef& p_Item);
     void UpdateStandInItem();
