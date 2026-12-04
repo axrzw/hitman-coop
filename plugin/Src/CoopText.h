@@ -6,7 +6,7 @@
 #include <string_view>
 
 // Words and numbers the game-thread code and the UI share.
-inline constexpr const char* c_ModVersion = "0.15.0";
+inline constexpr const char* c_ModVersion = "0.15.0.1"; // this fork's first release (games of up to four)
 // What this mod says it is to the other players: the version, and that it plays games of three or
 // four (coop::kMultiTag). Compared with theirs to warn of different versions.
 inline constexpr const char* c_WireVersion = "0.15.0+mp1";

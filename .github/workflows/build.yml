@@ -76,8 +76,14 @@ jobs:
                         _dist/*.tar.gz
                         _dist/*.sha256
 
+            -   name: Version
+                shell: pwsh
+                run: |
+                    $v = [regex]::Match((Get-Content plugin/Src/CoopText.h -Raw), 'c_ModVersion = "([^"]+)"').Groups[1].Value
+                    "KIT_VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+
             -   name: gametest netsim (bot + relay, 60 ms, jitter, 3% loss; no game)
-                run: python -I tools/gametest/gametest.py --version 0.15.0 netsim
+                run: python -I tools/gametest/gametest.py --version ${{ env.KIT_VERSION }} netsim
 
             # A game of four twice: straight over UDP, then through a local relay (as the one-PC in-game test).
             -   name: A game of four (nettest host + three bots), direct and through the relay
@@ -101,10 +107,10 @@ jobs:
                     Copy-Item tools/gametest/*.py, tools/gametest/*.ps1 "$kit/tools/gametest/"
                     Copy-Item tools/*.py "$kit/tools/" -ErrorAction SilentlyContinue
                     Copy-Item server/relay.py "$kit/server/"
-                    Copy-Item -Recurse "_dist/HitmanCoop-0.15.0" "$kit/_dist/"
+                    Copy-Item -Recurse "_dist/HitmanCoop-$env:KIT_VERSION" "$kit/_dist/"
                     Copy-Item LICENSE "$kit/LICENSE-hitman-coop.txt"
                     Copy-Item testkit/find_game.py, testkit/README-ar.txt, testkit/check-sdk.bat "$kit/"
-                    (Get-Content testkit/run-test.bat -Raw).Replace('%KIT_VERSION%', '0.15.0') | Set-Content -NoNewline "$kit/run-test.bat"
+                    (Get-Content testkit/run-test.bat -Raw).Replace('%KIT_VERSION%', $env:KIT_VERSION) | Set-Content -NoNewline "$kit/run-test.bat"
                     Get-ChildItem -Recurse $kit | Measure-Object -Property Length -Sum | ForEach-Object { "kit: $($_.Count) files, $([math]::Round($_.Sum/1MB,1)) MB" }
 
             -   uses: actions/upload-artifact@v4
@@ -130,7 +136,14 @@ jobs:
                 run: |
                     $v = [regex]::Match((Get-Content plugin/Src/CoopText.h -Raw), 'c_ModVersion = "([^"]+)"').Groups[1].Value
                     if ("v$v" -ne "${{ github.ref_name }}") { throw "the tag ${{ github.ref_name }} isn't v$v (c_ModVersion)" }
-                    if (-not $env:UPDATE_KEY_BLOB) { throw "no UPDATE_KEY_BLOB secret: see BUILDING-FORK.md" }
+                    "RELEASE_VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+                    if (-not $env:UPDATE_KEY_BLOB) {
+                        # No key yet (BUILDING-FORK.md): the downloads only; the mod doesn't update itself.
+                        Write-Warning "no UPDATE_KEY_BLOB secret: releasing the downloads without the self-update files"
+                        "RELEASE_SIGNED=0" | Out-File -Append $env:GITHUB_ENV
+                        exit 0
+                    }
+                    "RELEASE_SIGNED=1" | Out-File -Append $env:GITHUB_ENV
                     New-Item -ItemType Directory -Force .signing | Out-Null
                     [IO.File]::WriteAllBytes(".signing/update-key.blob", [Convert]::FromBase64String($env:UPDATE_KEY_BLOB))
                     Remove-Item -Recurse -Force _dist
@@ -139,7 +152,6 @@ jobs:
                     $ok = $LASTEXITCODE -eq 0
                     Remove-Item -Force .signing/update-key.blob
                     if (-not $ok) { throw "update.txt doesn't verify" }
-                    "RELEASE_VERSION=$v" | Out-File -Append $env:GITHUB_ENV
 
             -   name: Release - publish
                 if: startsWith(github.ref, 'refs/tags/v')
@@ -148,6 +160,11 @@ jobs:
                     GH_TOKEN: ${{ github.token }}
                 run: |
                     v=$RELEASE_VERSION
+                    if [ "$RELEASE_SIGNED" != 1 ]; then
+                        gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt \
+                            _dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt
+                        exit 0
+                    fi
                     gh release create "v$v" --title "HITMAN Co-op $v (up to 4 players)" --notes-file installer/WHATSNEW.txt \
                         _dist/*.zip _dist/*.exe _dist/*.tar.gz _dist/*.txt _dist/update-$v/update*.txt _dist/update-$v/update*.txt.sig
                     # The updates branch: what the mod reads first (update.txt, its .sig, the files it names).

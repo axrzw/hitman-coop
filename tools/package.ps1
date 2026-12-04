@@ -160,7 +160,9 @@ $FxDir = Split-Path $Csc
 $SetupVersion = [regex]::Match((Get-Content (Join-Path $SetupSrc "Setup.cs") -Raw), 'const string Version = "([^"]+)"').Groups[1].Value
 if ($SetupVersion -ne $Version) { throw "installer\setup\Setup.cs says $SetupVersion, not $Version." }
 $Manifest = Get-Content (Join-Path $SetupSrc "setup.manifest") -Raw
-if ($Manifest -notmatch [regex]::Escape("version=`"$Version.0`"")) { throw "installer\setup\setup.manifest isn't version $Version.0." }
+# Four numbers as they are (this fork's 0.15.0.1), three with a .0.
+$ManifestVersion = if ($Version.Split(".").Count -ge 4) { $Version } else { "$Version.0" }
+if ($Manifest -notmatch [regex]::Escape("version=`"$ManifestVersion`"")) { throw "installer\setup\setup.manifest isn't version $ManifestVersion." }
 
 function Build-Setup([string]$Out, [string[]]$Extra) {
     $Sources = Get-ChildItem $SetupSrc -Filter *.cs | ForEach-Object { $_.FullName }

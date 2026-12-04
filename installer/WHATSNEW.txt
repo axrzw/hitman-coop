@@ -1,3 +1,16 @@
+HITMAN Co-op 0.15.0.1 (axrzw/hitman-coop: up to 4 players)
+
+Play with up to four: the host and three friends
+- Settings > "Players when you host": 2, 3 or 4 (4 by default). A friend who comes in when the game is full is told so.
+- Everyone sees everyone: your partner as before, and the others as a name tag with their distance and an arrow (full bodies for players 3 and 4 come later).
+- One game runs each NPC, so nobody fights over them; kills, knock-outs, alerts, items, pauses, chat and marks reach everyone.
+- F2 > Play lists everyone in the game, with a Remove button for each (host).
+- Everyone needs this version to see the others. A friend still on 0.15.0 plays with the host as a game of two and is told to update.
+- A game of two plays exactly as before.
+- Fixed: a friend whose game froze for more than 10 seconds stayed "connected" forever; now the mod reconnects them by itself.
+
+Made by Jordan Rodrigues (JordanRodrigues021/hitman-coop, GPL-3.0); games of four added in this fork.
+
 HITMAN Co-op 0.15.0
 
 Made for the game's 3.300 update (it runs on 3.290 too; 3.280 still has its own build). Both players

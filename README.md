@@ -1,3 +1,9 @@
+> **This fork: up to 4 players.** HITMAN Co-op by Jordan Rodrigues
+> ([JordanRodrigues021/hitman-coop](https://github.com/JordanRodrigues021/hitman-coop), GPL-3.0), with games of
+> three or four (the host and up to three friends). Download it from
+> [Releases](https://github.com/axrzw/hitman-coop/releases). Everyone in a game of three or four needs this
+> version; a game of two plays exactly as the original. What changed: [BUILDING-FORK.md](BUILDING-FORK.md).
+
 # HITMAN Co-op
 
 Two-player co-op for HITMAN World of Assassination. Made by Jordan Rodrigues.
