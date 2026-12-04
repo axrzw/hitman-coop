@@ -746,3 +746,63 @@ TEST(PlayerHub_OneGuestLogsAsAGameOfTwo) {
     CHECK(g.AllSynced());
     CHECK(s_Has("sync: [2] together in the mission"));
 }
+
+// Several guests: one restarting (or loading a save, the same to the mod) goes back alone and joins
+// the game again; the host and the others play on. With one guest it restarts the host as before.
+TEST(PlayerHub_AGuestsRestartTakesOnlyThem) {
+    Group g(11, 3);
+    g.HostLoads(6);
+    for (const char* n : { "A", "B", "C" }) g.AddGuest(n);
+    for (size_t i = 0; i < 3; ++i) g.GuestLoads(i, 6, 0.2f * static_cast<float>(i));
+    g.Step(10.0);
+    CHECK(g.AllSynced());
+
+    // A's game restarts: the mod tells the host, and A's own scene clears and loads again.
+    g.guests[0]->OnLocalRestart(g.worlds[0]->CurrentScene().scene);
+    g.guests[0]->OnLocalSceneUnloaded();
+    g.Step(0.5);
+    g.GuestLoads(0, 6);
+    g.Step(10.0);
+    CHECK(g.hostWorld.restarts == 0);
+    CHECK(g.worlds[1]->restarts == 0);
+    CHECK(g.worlds[2]->restarts == 0);
+    CHECK(g.AllSynced());
+    CHECK(HasNoteContaining(g.hostWorld, "only their game went back"));
+    CHECK(std::any_of(g.worlds[1]->chat.begin(), g.worlds[1]->chat.end(),
+        [](const std::string& c) { return c.find("A restarted or loaded a save") != std::string::npos; }));
+}
+
+TEST(PlayerHub_OneGuestsRestartRestartsTheHost) {
+    Group g(12, 3);
+    g.HostLoads(6);
+    g.AddGuest("A");
+    g.GuestLoads(0, 6);
+    g.Step(8.0);
+    CHECK(g.AllSynced());
+    g.guests[0]->OnLocalRestart(g.worlds[0]->CurrentScene().scene);
+    g.Step(1.0);
+    CHECK(g.hostWorld.restarts == 1);
+}
+
+// The partner's stand-in's guest leaves: the next guest moves into it, in their own outfit, and
+// becomes the one the status speaks of (name, what they hold), not a guest with no stand-in there.
+TEST(PlayerHub_TheNextGuestTakesThePartnersStandIn) {
+    ThreeUp u(57);
+    Group& g = u.g;
+    REQUIRE(g.AllSynced());
+
+    const size_t s_Main = g.hub.MainGuest();
+    const std::string s_Leaver = g.hub.At(s_Main).Status().peerName;
+    REQUIRE(s_Leaver.size() == 1);
+    g.guests[static_cast<size_t>(s_Leaver[0] - 'A')]->Leave("bye", g.t);
+    g.Step(2.0);
+
+    const size_t s_Next = g.hub.MainGuest();
+    const std::string s_Name = g.hub.At(s_Next).Status().peerName;
+    CHECK(s_Next != s_Main);
+    CHECK(g.hub.At(s_Next).Status().state == SessionState::Connected);
+    CHECK(s_Name.size() == 1 && s_Name != s_Leaver);
+    CHECK(g.hostWorld.remoteShown);
+    CHECK(s_Name.size() == 1 && g.hostWorld.remoteOutfit.repositoryId == "guest-outfit-" + std::to_string(s_Name[0] - 'A'));
+    CHECK(g.hostWorld.others.size() == 1);
+}

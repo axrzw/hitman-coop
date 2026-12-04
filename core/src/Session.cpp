@@ -978,7 +978,8 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
             MsgRestart s_Restart;
 
             // Only into the same mission: the partner restarting something else changes nothing here.
-            if (Decode(p_Msg.payload, s_Restart) && m_World.IsInScene() && m_World.CurrentScene().scene == s_Restart.scene) {
+            if (Decode(p_Msg.payload, s_Restart) && m_World.IsInScene() && m_World.CurrentScene().scene == s_Restart.scene &&
+                m_World.AcceptPartnerRestart()) {
                 m_World.Notify(m_PeerName + " restarted the mission.");
                 m_World.RestartMission();
             }

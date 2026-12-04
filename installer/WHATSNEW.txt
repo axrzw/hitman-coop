@@ -1,3 +1,10 @@
+HITMAN Co-op 0.15.0.2 (axrzw/hitman-coop: up to 4 players)
+
+Fixes from the first games of four
+- No more Windows beep on every message (a death, being spotted, someone joining). Settings has a switch to bring it back.
+- A friend who loads a save or restarts no longer sends everyone back with them: only their game goes back, and the others are told.
+- When your partner leaves, the next friend takes over their full body, in their own outfit, so the body you see, its name and what it holds are the same person's.
+
 HITMAN Co-op 0.15.0.1 (axrzw/hitman-coop: up to 4 players)
 
 Play with up to four: the host and three friends

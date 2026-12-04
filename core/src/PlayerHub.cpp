@@ -270,6 +270,18 @@ public:
         m_World.RestartMission();
         restartAsked = true;
     }
+    // With several guests, one who restarts or loads a save goes back alone: the host's game (and
+    // so everyone else's) plays on, and theirs joins it again like a guest coming in late. Only
+    // the host's own restart restarts everyone. With one guest: a game of two, as before.
+    bool AcceptPartnerRestart() override {
+        if (!m_Hub.MultiGuest())
+            return true;
+
+        const std::string s_Line = m_Hub.NameOf(m_Index) + " restarted or loaded a save: only their game went back, the rest of you play on.";
+        m_World.Notify(s_Line);
+        m_Hub.Forward(m_Index, [&](Session& s) { s.SendChat(s_Line, false); });
+        return false;
+    }
 
     void OnPeerMissionEvent(const std::string& p_Name, const std::string& p_Json) override {
         m_World.OnPeerMissionEvent(p_Name, p_Json);
@@ -415,6 +427,29 @@ void PlayerHub::Tick(double p_Now, float p_Dt) {
             for (const auto& s_Slot : m_Slots)
                 if (!s_Slot->needsReplay && s_Slot->itemQueue.size() < c_MaxQueuedItems)
                     s_Slot->itemQueue.push_back(s_Change);
+        }
+    }
+
+    // The partner's stand-in (view 0) free while another guest plays (its guest left): the next
+    // guest moves into it, in their own outfit and skeleton. Left empty, the status the mod shows on
+    // that stand-in (name, what they hold) came from a guest with no stand-in there.
+    if (std::none_of(m_Slots.begin(), m_Slots.end(), [](const auto& o) { return o->view == 0; })) {
+        Slot* s_Next = nullptr;
+
+        for (size_t i = 0; i < m_Slots.size(); ++i)
+            if (m_Slots[i]->view > 0 && m_Sessions[i]->Status().state == SessionState::Connected && (!s_Next || m_Slots[i]->view < s_Next->view))
+                s_Next = m_Slots[i].get();
+
+        if (s_Next) {
+            m_World.HideOtherAvatar(s_Next->view);
+            s_Next->view = 0;
+            s_Next->viewName.clear();
+
+            if (!s_Next->skeleton.empty())
+                m_World.SetRemoteSkeleton(s_Next->skeleton);
+
+            if (s_Next->outfit != OutfitDesc {})
+                m_World.SetRemoteOutfit(s_Next->outfit);
         }
     }
 

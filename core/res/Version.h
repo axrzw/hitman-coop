@@ -6,5 +6,5 @@
 #define COOP_VERSION_MAJOR 0
 #define COOP_VERSION_MINOR 15
 #define COOP_VERSION_PATCH 0
-#define COOP_VERSION_FIX 1 // this fork's releases: 0.15.0.1, ...
-#define COOP_VERSION_TEXT "0.15.0.1"
+#define COOP_VERSION_FIX 2 // this fork's releases: 0.15.0.1, ...
+#define COOP_VERSION_TEXT "0.15.0.2"
